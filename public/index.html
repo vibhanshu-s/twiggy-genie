@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Genie by Twiggy</title>
+<meta name="description" content="Order food by chatting. Genie knows your diet and allergies, and never orders without your yes.">
+<meta name="theme-color" content="#bf4319">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23bf4319'/><path d='M7 17h18a9 9 0 0 1-18 0Z' fill='white'/><path d='M12 13c0-3 3-3 3-6M18 13c0-3 3-3 3-6' stroke='white' stroke-width='2' fill='none' stroke-linecap='round'/></svg>">
+<link rel="stylesheet" href="/fonts.css">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<div id="welcome" hidden>
+  <div class="pitch">
+    <div class="brand">Genie by Twiggy</div>
+    <div class="stack">
+      <blockquote>something spicy under ₹300, no peanuts, in 30 minutes</blockquote>
+      <h1>Say what you're craving. Genie orders it.</h1>
+      <p>Genie sticks to your diet, keeps your allergens out of the cart, and only orders after you say yes.</p>
+    </div>
+    <p>Prefer Claude or Cursor? Connect them to Twiggy's MCP server at <strong>/mcp</strong>.</p>
+  </div>
+  <main class="entry"><div>
+    <form id="authForm">
+      <h2>Sign in</h2>
+      <label class="field">Email <input id="email" type="email" autocomplete="email" required></label>
+      <label class="field">Password <input id="password" type="password" autocomplete="current-password" minlength="8" required></label>
+      <p id="authError" class="warn" role="alert"></p>
+      <div class="pair"><button class="primary" value="login">Sign in</button><button value="signup">Create account</button></div>
+    </form>
+    <div class="demo">
+      <button id="demo" type="button">Try it without an account</button>
+      <p class="muted">You'll be a vegetarian in Bengaluru with a peanut allergy. You can change that in the profile.</p>
+    </div>
+  </div></main>
+</div>
+
+<main id="profile" hidden>
+  <form id="profileForm">
+    <h1 id="profileTitle">Your profile</h1>
+    <fieldset><legend>Diet</legend><div id="diets" class="choices"></div></fieldset>
+    <fieldset><legend>Allergies</legend><div id="allergens" class="choices"></div></fieldset>
+    <div class="pair">
+      <label class="field">City <select name="city"><option>Bengaluru</option><option>Mumbai</option><option>Delhi</option><option>Hyderabad</option><option>Chennai</option><option>Pune</option></select></label>
+      <label class="field">Usual budget (₹) <input name="budget" type="number" min="50" max="100000" required></label>
+    </div>
+    <label class="field">Delivery address <input name="address" maxlength="300" autocomplete="street-address"></label>
+    <p id="profileError" class="warn" role="alert"></p>
+    <div class="actions"><button class="primary">Save profile</button><button id="cancelProfile" type="button">Back to chat</button></div>
+  </form>
+</main>
+
+<div id="app" hidden>
+  <header>
+    <div class="brand">Genie</div>
+    <button id="newChat" class="quiet" type="button">New chat</button>
+    <button id="openProfile" class="quiet" type="button">Profile</button>
+    <button id="signOut" class="quiet" type="button">Sign out</button>
+    <button id="cartToggle" type="button" aria-expanded="false" aria-controls="side">Cart</button>
+  </header>
+  <main id="chat">
+    <div id="log" role="log" aria-label="Chat with Genie"></div>
+    <div id="ideas"></div>
+    <form id="composer">
+      <button id="mic" class="icon" type="button" aria-label="Speak your order">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+      </button>
+      <input id="message" aria-label="Message Genie" placeholder="What are you craving?" autocomplete="off" maxlength="1000">
+      <button id="sendButton" class="primary">Send</button>
+    </form>
+  </main>
+  <aside id="side">
+    <section><h2>Cart</h2><div id="cart"></div></section>
+    <section id="orderSection" hidden><h2>Your order</h2><div id="order"></div></section>
+    <label class="speak"><input type="checkbox" id="speak"> Read replies aloud</label>
+  </aside>
+</div>
+<script type="module" src="/app.js"></script>
+</body>
+</html>
