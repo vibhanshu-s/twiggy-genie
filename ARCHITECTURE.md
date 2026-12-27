@@ -21,6 +21,18 @@ One Node service. `commerce.ts` holds every rule, so the web page, outside MCP c
 | `src/auth.ts`, `src/ratelimit.ts` | Users, hashed tokens, limits |
 | `src/routes.ts`, `src/index.ts` | HTTP |
 | `src/catalogue.ts`, `src/db.ts` | Data |
+| `src/voice.ts`, `public/voice.js` | Browser recording and hosted speech transcription |
+
+## Data model
+
+| Entity | Stored fields and ownership |
+|---|---|
+| Catalogue | IDs come from the supplied JSON. In-memory maps index restaurants, dishes, and menus. |
+| Users and tokens | A user keeps a diet, allergies, city, address, coordinates, and default budget. Tokens store a hash, user ID, and expiry. |
+| Groups and cart lines | The host owns the group cart. Each line is keyed by owner, contributor, and dish. The contributor controls their lines. |
+| Confirmations | A preview stores a unique ID, user, cart fingerprint, total, expiry, used flag, and high-value challenge state. |
+| Orders | Each order snapshots its items, total, preparation time, ETA, address, and placement time under the buyer's user ID. |
+| Sessions and limits | Chat state is keyed by user ID. Rate-limit windows are stored in Postgres so instances share the same counters. |
 
 ## Why the confirmation id lives in code
 

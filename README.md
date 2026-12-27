@@ -26,6 +26,8 @@ For voice input, tap the mic to record, then tap it again to transcribe into the
 
 ## Get a test token
 
+For browser testing, open the live link and select **Try it without an account**. Genie creates a demo profile with a vegetarian diet and a peanut allergy in Bengaluru. Ordinary account creation and login are also available.
+
 ```bash
 curl -X POST http://localhost:3000/api/eval/token -H "content-type: application/json" \
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
@@ -65,6 +67,24 @@ For a user with a hard budget, use `max_price` when searching and pass the full 
 
 - **Group orders:** press "Order with friends" and share the link. Friends join with a name, diet and allergies, without an account, and add dishes to the same cart. Each dish is checked against the person who added it. Only the host can place the order. Links last 24 hours or until the order is placed.
 - **Weather:** Genie knows the current weather in your city, so "something for this weather" works. It comes from [Open-Meteo](https://open-meteo.com), which gets only the city centre, never an address. If it is down, ordering carries on without it.
+
+## Feature status
+
+| Area | Verification |
+|---|---|
+| Commerce | Live profile, catalogue, cart, checkout, cancellation, and streamed tracking verified. The full simulated delivery lifecycle is covered by tests. |
+| MCP | All eight tools exercised on the public endpoint. MCP Inspector strict mode passed with zero warnings. |
+| Genie | Live clarification, quantity edits, preview, and one or two confirmations verified. |
+| Extras | Live group cart, weather, Hinglish order recall, autocomplete, and hosted voice transcription verified. Browser voice testing used a prerecorded microphone input. |
+
+## AI usage log
+
+| Use | Tool and scope |
+|---|---|
+| Ordering assistant | GLM 5.3 Flash interprets requests, calls approved MCP tools, and explains results. Commerce code applies the checkout rules. |
+| Voice input | Whisper Base transcribes audio in Twiggy's Vercel function. The resulting text goes into an editable draft. |
+| Development and design | Codex assisted with implementation, debugging, tests, documentation, and deployment verification. Figma was used for UI design, and ImageGen generated the welcome image. |
+| Evaluation | The real-model eval runner scores tool, cart, and order events with code. The results include sample intents used during iteration. |
 
 ## Eval results
 
