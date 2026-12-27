@@ -2,6 +2,8 @@
 
 **Twiggy** is a food-delivery backend (120 restaurants, 6 Indian cities) with an MCP server. **Genie** is a chat agent that orders from it using the same MCP tools. It respects your diet and allergies, and never orders without your yes.
 
+**Live:** https://twiggy-genie-singhvibhxnshu-6924.vercel.app (MCP at `/mcp`)
+
 [Watch the demo](docs/demo.mp4) (recorded from the real app; waiting time and delivery are sped up). How it works: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Run it
