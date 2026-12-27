@@ -6,6 +6,7 @@ const app = express();
 app.set("trust proxy", 1); // req.ip comes from the hosting proxy, which the rate limits rely on
 app.disable("x-powered-by");
 app.use(express.static("public"));
+app.get("/", (_req, res) => res.redirect("/index.html")); // Vercel serves public/ itself, except for "/"
 app.use(api);
 export default app;
 
