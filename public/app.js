@@ -1,3 +1,5 @@
+import { mountVoice } from "./voice.js";
+
 const $ = (id) => document.getElementById(id);
 const ALLERGENS = { peanut: "Peanuts", tree_nut: "Tree nuts", dairy: "Dairy", gluten: "Gluten", egg: "Egg", soy: "Soy", shellfish: "Shellfish" };
 const DIETS = { veg: "Vegetarian", jain: "Jain", eggetarian: "Eggetarian", nonveg: "Non-veg" };
@@ -37,7 +39,10 @@ async function readEvents(res, onEvent) {
     for (const e of events) if (e.startsWith("data: ")) onEvent(JSON.parse(e.slice(6)));
   }
 }
-const show = (view) => { for (const v of ["welcome", "join", "profile", "app"]) $(v).hidden = v !== view; };
+const show = (view) => {
+  if (view !== "app") cancelVoice();
+  for (const v of ["welcome", "join", "profile", "app"]) $(v).hidden = v !== view;
+};
 
 // ---------- sign in ----------
 function signOut() { token = null; localStorage.removeItem("twiggy_token"); location.reload(); }
@@ -329,6 +334,8 @@ async function send(text) {
   text = text.trim();
   if (busy || !text) return;
   busy = true;
+  cancelVoice();
+  $("mic").disabled = true;
   $("sendButton").disabled = true;
   message.value = "";
   dismissedValue = undefined;
@@ -358,8 +365,10 @@ async function send(text) {
     if (preview) livePreview = add(previewCard(preview));
   } catch (err) { notice(err.message || "Genie couldn't answer just now. Please try again."); }
   thinking.remove();
-  if (spoken && $("speak").checked) speechSynthesis.speak(Object.assign(new SpeechSynthesisUtterance(spoken), { lang: "en-IN" }));
+  if (spoken && $("speak").checked && window.speechSynthesis)
+    speechSynthesis.speak(Object.assign(new SpeechSynthesisUtterance(spoken), { lang: "en-IN" }));
   busy = false;
+  $("mic").disabled = false;
   $("sendButton").disabled = false;
   refreshSuggestion();
 }
@@ -391,20 +400,22 @@ document.addEventListener("keydown", (e) => {
 });
 
 // ---------- voice ----------
-const Recognition = window.SpeechRecognition ?? window.webkitSpeechRecognition;
-$("mic").hidden = !Recognition;
-$("mic").addEventListener("click", () => {
-  const r = Object.assign(new Recognition(), { lang: "en-IN" });
-  $("mic").classList.add("listening");
-  r.onresult = (e) => send(e.results[0][0].transcript);
-  r.onerror = (e) => { if (e.error === "not-allowed") notice("Allow the microphone in your browser to speak to Genie."); };
-  r.onend = () => $("mic").classList.remove("listening");
-  r.start();
+const cancelVoice = mountVoice($("mic"), $("voiceStatus"), (text) => {
+  const draft = message.value.trimEnd();
+  const prefix = draft ? draft + " " : "";
+  const remaining = message.maxLength - prefix.length;
+  if (remaining <= 0) return false;
+  message.value = prefix + text.slice(0, remaining);
+  dismissedValue = message.value;
+  message.focus();
+  refreshSuggestion();
+  return true;
 });
 
 // ---------- start ----------
 let hasOrders = false, weather = null;
 function greet() {
+  cancelVoice();
   livePreview = null;
   log.replaceChildren();
   const avoid = me.allergens.map((a) => (ALLERGENS[a] ?? a).toLowerCase());

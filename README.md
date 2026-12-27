@@ -4,7 +4,7 @@
 
 **Live:** [Genie on Vercel](https://twiggy-genie-zeta-three.vercel.app) · [MCP endpoint](https://twiggy-genie-zeta-three.vercel.app/mcp)
 
-[Watch the demo](docs/demo.mp4) (recorded from the real app; waiting time and delivery are sped up). How it works: [ARCHITECTURE.md](ARCHITECTURE.md).
+[Watch the demo](docs/demo.mp4) (recorded from the real app; waiting time and delivery are sped up). [Architecture](ARCHITECTURE.md)
 
 ## Run it
 
@@ -21,6 +21,8 @@ npm run eval            # real model; needs the key
 Any OpenAI-compatible API works: set `LLM_BASE_URL` and `LLM_MODEL`.
 
 Genie shows inline suggestions as you type a food request or cart edit. Press **Tab** or tap **Use** to fill the draft. Press **Esc** to dismiss it.
+
+For voice input, tap the mic to record, then tap it again to transcribe into the draft. Your browser downloads a speech model on first use and processes the recording on your device. Review the transcript before sending.
 
 ## Get a test token
 
