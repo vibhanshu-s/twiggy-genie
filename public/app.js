@@ -52,11 +52,16 @@ $("authForm").addEventListener("submit", async (e) => {
     if (kind === "signup") openProfile(r.user, true); else await start();
   } catch (err) { $("authError").textContent = err.message; }
 });
-$("demo").addEventListener("click", async () => {
+$("demo").addEventListener("click", async (e) => {
+  const button = e.currentTarget;
+  button.disabled = true;
+  button.textContent = "Opening Genie…";
+  $("demoError").textContent = "";
   try {
     signedIn((await api("/api/eval/token", { method: "POST", body: { diet: "veg", allergens: ["peanut"], city: "Bengaluru", budget: 500 } })).token);
     await start();
-  } catch (err) { $("authError").textContent = err.message; }
+  } catch (err) { $("demoError").textContent = err.message; }
+  finally { button.disabled = false; button.textContent = "Try it without an account"; }
 });
 $("signOut").addEventListener("click", async () => { await api("/api/logout", { method: "POST" }).catch(() => {}); signOut(); });
 
@@ -101,7 +106,9 @@ function renderCart(cart) {
   refreshSuggestion();
   const count = cart.items?.reduce((s, i) => s + i.quantity, 0) ?? 0;
   $("cartToggle").textContent = count ? `Cart: ${plural(count, "item")}, ${rupees(cart.total)}` : "Cart";
-  if (!count) return $("cart").replaceChildren(el("p", { className: "muted", textContent: "Nothing here yet. Tell Genie what you're craving and it fills up as you chat." }));
+  if (!count) return $("cart").replaceChildren(el("div", { className: "cart-empty" },
+    el("p", { textContent: "Your cart is empty" }),
+    el("p", { className: "muted", textContent: "Ask Genie to find a dish and it’ll appear here." })));
   const change = (item, quantity) => async () => {
     try { renderCart(await api("/api/cart", { method: "POST", body: { dish_id: item.dish_id, quantity, set: true } })); retirePreview("Cart changed. Ask Genie to preview it again."); }
     catch (err) { notice(err.message); }
@@ -284,7 +291,6 @@ acceptSuggestion.addEventListener("pointerdown", (e) => { e.preventDefault(); })
 
 function add(node) { log.append(node); log.scrollTop = log.scrollHeight; return node; }
 const notice = (text) => add(el("p", { className: "notice", textContent: text }));
-const genie = (text) => add(el("div", { className: "msg genie", textContent: text }));
 
 /** One readable line per tool call; the raw input and output are one click away. */
 function describeTool({ name, args, ok, result }) {
@@ -327,7 +333,7 @@ async function send(text) {
   message.value = "";
   dismissedValue = undefined;
   refreshSuggestion();
-  $("ideas").hidden = true;
+  $("chatIntro").hidden = true;
   retirePreview();
   add(el("div", { className: "msg user", textContent: text }));
   const thinking = add(el("p", { className: "thinking", textContent: "Genie is looking", attrs: { role: "status" } }));
@@ -359,7 +365,30 @@ async function send(text) {
 }
 $("composer").addEventListener("submit", (e) => { e.preventDefault(); if (!composing) send(message.value); });
 $("newChat").addEventListener("click", async () => { if (busy) return; await api("/api/chat/reset", { method: "POST" }).catch((e) => notice(e.message)); greet(); });
-$("cartToggle").addEventListener("click", () => { const open = $("side").classList.toggle("open"); $("cartToggle").setAttribute("aria-expanded", open); });
+const mobileCart = matchMedia("(max-width: 860px)");
+function setCartOpen(show, restoreFocus = true) {
+  const open = show && mobileCart.matches;
+  $("side").classList.toggle("open", open);
+  $("cartToggle").setAttribute("aria-expanded", String(open));
+  $("closeCart").hidden = $("cartBackdrop").hidden = !open;
+  $("appBar").inert = $("chat").inert = open;
+  if (open) {
+    $("side").setAttribute("role", "dialog");
+    $("side").setAttribute("aria-modal", "true");
+    $("closeCart").focus();
+  } else {
+    $("side").removeAttribute("role");
+    $("side").removeAttribute("aria-modal");
+    if (restoreFocus && mobileCart.matches) $("cartToggle").focus();
+  }
+}
+$("cartToggle").addEventListener("click", () => setCartOpen(true));
+$("closeCart").addEventListener("click", () => setCartOpen(false));
+$("cartBackdrop").addEventListener("click", () => setCartOpen(false));
+mobileCart.addEventListener("change", () => setCartOpen(false, false));
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && $("side").classList.contains("open")) setCartOpen(false);
+});
 
 // ---------- voice ----------
 const Recognition = window.SpeechRecognition ?? window.webkitSpeechRecognition;
@@ -379,12 +408,16 @@ function greet() {
   livePreview = null;
   log.replaceChildren();
   const avoid = me.allergens.map((a) => (ALLERGENS[a] ?? a).toLowerCase());
-  genie(`Hi! What are you craving? I'll stick to ${DIETS[me.diet].toLowerCase()} food in ${me.city}${avoid.length ? `, with no ${avoid.join(" or ")}` : ""}.`);
+  $("chatLocation").textContent = `${me.city} · ${DIETS[me.diet]}`;
+  $("chatPreferences").textContent = avoid.length
+    ? `I’ll keep ${avoid.join(" and ")} out and use your usual budget of ${rupees(me.budget)}.`
+    : `Your usual budget is ${rupees(me.budget)}. Tell me what you’d like or choose an idea below.`;
   const hour = new Date().getHours();
   const meal = hour < 11 ? "A light breakfast" : hour < 16 ? `Lunch under ₹${Math.min(me.budget, 300)}` : hour < 19 ? "An evening snack" : "Something spicy for dinner";
   const ideas = [weather?.idea ?? meal, "Kuch teekha, 300 ke andar", hasOrders ? "My usual" : "Dosa in 30 minutes"];
   $("ideas").replaceChildren(...ideas.map((t) => el("button", { type: "button", textContent: t, on: { click: () => send(t) } })));
-  $("ideas").hidden = false;
+  $("chatIntro").hidden = false;
+  if (mobileCart.matches && $("side").classList.contains("open")) setCartOpen(false, false);
 }
 async function start() {
   clearTimeout(groupTimer);

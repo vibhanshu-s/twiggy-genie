@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Genie by Twiggy</title>
 <meta name="description" content="Order food by chatting. Genie knows your diet and allergies, and never orders without your yes.">
-<meta name="theme-color" content="#bf4319">
+<meta name="theme-color" content="#fbf7f1">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23bf4319'/><path d='M7 17h18a9 9 0 0 1-18 0Z' fill='white'/><path d='M12 13c0-3 3-3 3-6M18 13c0-3 3-3 3-6' stroke='white' stroke-width='2' fill='none' stroke-linecap='round'/></svg>">
 <link rel="stylesheet" href="/fonts.css">
 <link rel="stylesheet" href="/style.css">
@@ -14,26 +14,28 @@
 
 <div id="welcome" hidden>
   <div class="pitch">
-    <div class="brand">Genie by Twiggy</div>
+    <div class="brand">Genie <span>by Twiggy</span></div>
     <div class="stack">
-      <blockquote>something spicy under ₹300, no peanuts, in 30 minutes</blockquote>
-      <h1>Say what you're craving. Genie orders it.</h1>
-      <p>Genie sticks to your diet, keeps your allergens out of the cart, and only orders after you say yes.</p>
+      <h1>Tell Genie what you’re craving.</h1>
+      <p>Set a budget, share your allergies, and review your cart before ordering.</p>
+      <blockquote>Something spicy under ₹300, no peanuts, in 30 minutes</blockquote>
     </div>
-    <p>Prefer Claude or Cursor? Connect them to Twiggy's MCP server at <strong>/mcp</strong>.</p>
   </div>
   <main class="entry"><div>
+    <div class="demo" aria-labelledby="entryTitle">
+      <h2 id="entryTitle">Get started</h2>
+      <button id="demo" class="primary" type="button">Try it without an account</button>
+      <p class="muted">Demo profile: vegetarian in Bengaluru, with a peanut allergy.</p>
+      <p id="demoError" class="warn" role="alert"></p>
+    </div>
     <form id="authForm">
       <h2>Sign in</h2>
       <label class="field">Email <input id="email" type="email" autocomplete="email" required></label>
       <label class="field">Password <input id="password" type="password" autocomplete="current-password" minlength="8" required></label>
       <p id="authError" class="warn" role="alert"></p>
-      <div class="pair"><button class="primary" value="login">Sign in</button><button value="signup">Create account</button></div>
+      <div class="pair"><button value="login">Sign in</button><button value="signup">Create account</button></div>
     </form>
-    <div class="demo">
-      <button id="demo" type="button">Try it without an account</button>
-      <p class="muted">You'll be a vegetarian in Bengaluru with a peanut allergy. You can change that in the profile.</p>
-    </div>
+    <p class="mcp-note muted">Use Twiggy in Claude or Cursor with the <code>/mcp</code> endpoint.</p>
   </div></main>
 </div>
 
@@ -65,16 +67,25 @@
 </main>
 
 <div id="app" hidden>
-  <header>
+  <header id="appBar">
     <div class="brand">Genie</div>
-    <button id="newChat" class="quiet" type="button">New chat</button>
-    <button id="openProfile" class="quiet" type="button">Profile</button>
-    <button id="signOut" class="quiet" type="button">Sign out</button>
+    <nav aria-label="Genie account">
+      <button id="newChat" class="quiet" type="button">New chat</button>
+      <button id="openProfile" class="quiet" type="button">Profile</button>
+      <button id="signOut" class="quiet" type="button">Sign out</button>
+    </nav>
     <button id="cartToggle" type="button" aria-expanded="false" aria-controls="side">Cart</button>
   </header>
   <main id="chat">
+    <section id="chatIntro" aria-labelledby="chatTitle">
+      <div class="intro-inner">
+        <p id="chatLocation"></p>
+        <h1 id="chatTitle">What are you craving?</h1>
+        <p id="chatPreferences"></p>
+        <div id="ideas" aria-label="Suggested prompts"></div>
+      </div>
+    </section>
     <div id="log" role="log" aria-label="Chat with Genie"></div>
-    <div id="ideas"></div>
     <form id="composer">
       <button id="mic" class="icon" type="button" aria-label="Speak your order">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
@@ -88,8 +99,12 @@
       <button id="sendButton" class="primary">Send</button>
     </form>
   </main>
-  <aside id="side">
-    <section><h2>Cart</h2><div id="cart"></div></section>
+  <button id="cartBackdrop" type="button" tabindex="-1" aria-hidden="true" hidden></button>
+  <aside id="side" aria-labelledby="cartTitle">
+    <section class="cart-section">
+      <div class="cart-heading"><h2 id="cartTitle">Your cart</h2><button id="closeCart" type="button" hidden>Close</button></div>
+      <div id="cart"></div>
+    </section>
     <section id="group" aria-label="Group order"></section>
     <section id="orderSection" hidden><h2>Your order</h2><div id="order"></div></section>
     <label class="speak"><input type="checkbox" id="speak"> Read replies aloud</label>
