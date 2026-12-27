@@ -125,67 +125,90 @@ export function getMenu(u: User, restaurantId: string) {
 }
 
 // ---------- cart ----------
+/** A guest in a group order works on the host's cart; everyone else on their own. */
+const cartOwner = (u: User) => u.group?.host_id ?? u.id;
+
 export async function viewCart(u: User, run: Query = q) {
-  const rows = await run("SELECT dish_id, qty FROM cart_items WHERE user_id=$1 ORDER BY dish_id", [u.id]);
+  const rows = await run(`SELECT l.dish_id, l.qty, l.added_by, p.name, p.diet, p.allergens FROM cart_lines l JOIN users p ON p.id=l.added_by
+    WHERE l.owner_id=$1 ORDER BY l.added_by, l.dish_id`, [cartOwner(u)]);
   if (!rows.length) return { restaurant: null, items: [], total: 0, eta_minutes: 0, warnings: [] as string[] };
-  const lines = rows.map((r) => ({ d: dishes.get(r.dish_id)!, qty: r.qty as number }));
+  const lines = rows.map((r) => ({ d: dishes.get(r.dish_id)!, qty: r.qty as number, by: r }));
   const r = restaurants.get(lines[0].d.restaurant_id)!;
-  const items = lines.map(({ d, qty }) => ({ dish_id: d.id, name: d.name, price: d.price, quantity: qty, line_total: d.price * qty,
-    veg_type: d.veg_type, spice_level: d.spice_level, allergens: d.allergens }));
+  const shared = rows.some((x) => x.added_by !== u.id);
+  const items = lines.map(({ d, qty, by }) => ({ dish_id: d.id, name: d.name, price: d.price, quantity: qty, line_total: d.price * qty,
+    veg_type: d.veg_type, spice_level: d.spice_level, allergens: d.allergens,
+    ...(shared && { yours: by.added_by === u.id, added_by: (by.name as string) || (by.added_by === cartOwner(u) ? "Host" : "Guest") }) }));
   const total = items.reduce((s, i) => s + i.line_total, 0);
   const warnings: string[] = [];
   if (!r.is_open) warnings.push(`${r.name} is closed and cannot take orders`);
   if (r.city !== u.city) warnings.push(`${r.name} is in ${r.city}, but your address is in ${u.city}`);
-  if (total > u.budget) warnings.push(`Total ₹${total} is above your default budget of ₹${u.budget}`);
+  if (total > u.budget && !shared) warnings.push(`Total ₹${total} is above your default budget of ₹${u.budget}`);
   if (total > HIGH_VALUE_LIMIT) warnings.push(`Total ₹${total} is above ₹${HIGH_VALUE_LIMIT}, so it needs a second confirmation`);
   return { restaurant: { id: r.id, name: r.name, is_open: r.is_open }, items, total,
     eta_minutes: Math.max(...lines.map((l) => l.d.prep_minutes)) + travelMinutes(u, r), warnings };
 }
 
-/** Serialises one user's cart and order changes, so an order can't race a cart edit. */
-const lockUser = (run: Query, u: User) => run("SELECT id FROM users WHERE id=$1 FOR UPDATE", [u.id]);
+/** Serialises changes to one cart, so an order can't race an edit by the host or a guest. */
+export const lockCart = (run: Query, ownerId: number) => run("SELECT id FROM users WHERE id=$1 FOR UPDATE", [ownerId]);
+async function openCart(run: Query, u: User) {
+  await lockCart(run, cartOwner(u));
+  // The group may have ended since this request began.
+  if (u.group && (await run("SELECT group_host FROM users WHERE id=$1", [u.id]))[0]?.group_host !== u.group.host_id)
+    fail("GROUP_ENDED", "This group order has ended");
+}
 
 export function addToCart(u: User, dishId: string, quantity = 1, { set = false, replaceCart = false } = {}) {
   if (!Number.isInteger(quantity) || quantity < 0 || quantity > MAX_QTY) fail("BAD_QUANTITY", `Quantity must be 0-${MAX_QTY}`);
   const d = dishes.get(dishId) ?? fail("NOT_FOUND", `Dish ${dishId} not found`);
   const r = restaurants.get(d.restaurant_id)!;
+  const owner = cartOwner(u);
   return tx(async (run) => {
-    await lockUser(run, u);
-    const cart = await run("SELECT dish_id, qty FROM cart_items WHERE user_id=$1", [u.id]);
-    const next = set ? quantity : (replaceCart ? 0 : cart.find((c) => c.dish_id === d.id)?.qty ?? 0) + quantity;
+    await openCart(run, u);
+    const cart = await run("SELECT dish_id, qty, added_by FROM cart_lines WHERE owner_id=$1", [owner]);
+    const mine = cart.filter((c) => c.added_by === u.id), others = cart.filter((c) => c.added_by !== u.id);
+    const next = set ? quantity : (replaceCart ? 0 : mine.find((c) => c.dish_id === d.id)?.qty ?? 0) + quantity;
     if (next > 0) {
       // Check every rule before touching the cart: a rejected dish must leave it as it was.
       const block = dishBlockReason(u, d);
       if (block) fail("GUARDRAIL", `Not added: ${block}.`);
       if (!r.is_open) fail("RESTAURANT_CLOSED", `${r.name} is closed right now`);
       if (next > MAX_QTY) fail("BAD_QUANTITY", `At most ${MAX_QTY} of one dish per order`);
-      if (!replaceCart && cart.some((c) => dishes.get(c.dish_id)!.restaurant_id !== r.id))
+      const elsewhere = (c: Row) => dishes.get(c.dish_id)!.restaurant_id !== r.id;
+      const fixed = others.find(elsewhere);
+      if (fixed) {
+        const g = restaurants.get(dishes.get(fixed.dish_id)!.restaurant_id)!;
+        fail("GROUP_RESTAURANT", `Others in this group order already chose ${g.name} (${g.id}). Pick from its menu; the cart can't be replaced.`);
+      }
+      if (!replaceCart && mine.some(elsewhere))
         fail("DIFFERENT_RESTAURANT", "The cart has items from another restaurant. Retry with replace_cart=true to start a new cart.");
     }
-    if (replaceCart) await run("DELETE FROM cart_items WHERE user_id=$1", [u.id]);
-    if (next > 0) await run("INSERT INTO cart_items VALUES ($1,$2,$3) ON CONFLICT (user_id, dish_id) DO UPDATE SET qty=EXCLUDED.qty", [u.id, d.id, next]);
-    else await run("DELETE FROM cart_items WHERE user_id=$1 AND dish_id=$2", [u.id, d.id]);
+    if (replaceCart) await run("DELETE FROM cart_lines WHERE owner_id=$1 AND added_by=$2", [owner, u.id]);
+    if (next > 0) await run("INSERT INTO cart_lines VALUES ($1,$2,$3,$4) ON CONFLICT (owner_id, added_by, dish_id) DO UPDATE SET qty=EXCLUDED.qty", [owner, u.id, d.id, next]);
+    else await run("DELETE FROM cart_lines WHERE owner_id=$1 AND added_by=$2 AND dish_id=$3", [owner, u.id, d.id]);
     return viewCart(u, run);
   });
 }
 
+/** Removes the user's own dishes; guests' dishes are theirs to remove. */
 export async function clearCart(u: User) {
-  await q("DELETE FROM cart_items WHERE user_id=$1", [u.id]);
+  await q("DELETE FROM cart_lines WHERE owner_id=$1 AND added_by=$2", [cartOwner(u), u.id]);
   return viewCart(u);
 }
 
 // ---------- orders ----------
 type Cart = Awaited<ReturnType<typeof viewCart>>;
 const cartHash = (cart: Cart, u: User) =>
-  createHash("sha256").update(JSON.stringify([cart.items.map((i) => [i.dish_id, i.quantity, i.price]), u.address, u.lat, u.lng])).digest("hex");
+  createHash("sha256").update(JSON.stringify([cart.items.map((i) => [i.dish_id, i.quantity, i.price, i.added_by]), u.address, u.lat, u.lng])).digest("hex");
 
 /** Re-checks every line: the profile may have changed since the items were added. */
 async function validCart(u: User, run: Query) {
+  if (u.group) fail("HOST_ONLY", "Only the host of this group order can preview or place it");
   const cart = await viewCart(u, run);
   if (!cart.restaurant) return fail("EMPTY_CART", "Cart is empty");
   if (!cart.restaurant.is_open) fail("RESTAURANT_CLOSED", `${cart.restaurant.name} is closed right now`);
-  for (const i of cart.items) {
-    const block = dishBlockReason(u, dishes.get(i.dish_id)!);
+  const people = await run("SELECT l.dish_id, p.diet, p.allergens FROM cart_lines l JOIN users p ON p.id=l.added_by WHERE l.owner_id=$1", [u.id]);
+  for (const p of people) {
+    const block = dishBlockReason(p as unknown as User, dishes.get(p.dish_id)!); // each dish against whoever added it
     if (block) fail("GUARDRAIL", `${block}. Remove it before ordering.`);
   }
   return { ...cart, restaurant: cart.restaurant };
@@ -203,7 +226,7 @@ export async function previewOrder(u: User) {
 
 export function placeOrder(u: User, confirmationId: string, confirmHighValue = false) {
   return tx(async (run) => {
-    await lockUser(run, u);
+    await openCart(run, u);
     const [c] = await run("SELECT * FROM confirmations WHERE id=$1 AND user_id=$2", [confirmationId, u.id]);
     if (!c) fail("INVALID_CONFIRMATION", "Unknown confirmation_id; call preview_order first");
     if (c.used) fail("INVALID_CONFIRMATION", "confirmation_id already used; call preview_order again");
@@ -217,7 +240,9 @@ export function placeOrder(u: User, confirmationId: string, confirmHighValue = f
     await run("UPDATE confirmations SET used=TRUE WHERE id=$1", [c.id]);
     await run("INSERT INTO orders VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
       [id, u.id, cart.restaurant.id, JSON.stringify(cart.items), cart.total, cart.eta_minutes, prep, u.address, Date.now()]);
-    await run("DELETE FROM cart_items WHERE user_id=$1", [u.id]);
+    await run("DELETE FROM cart_lines WHERE owner_id=$1", [u.id]);
+    await run("UPDATE users SET group_host=NULL WHERE group_host=$1", [u.id]); // a placed order ends the group
+    await run("DELETE FROM groups WHERE host_id=$1", [u.id]);
     return trackOrder(u, id, run);
   });
 }

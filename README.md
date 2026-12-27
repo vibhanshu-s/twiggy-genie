@@ -54,28 +54,33 @@ Cursor, in `mcp.json`: `{"mcpServers":{"twiggy":{"url":"http://localhost:3000/mc
 | `place_order` | Needs that `confirmation_id`; above ₹2000 also `confirm_high_value` |
 | `track_order`, `cancel_order` | Status and cancellation (until it is out for delivery) |
 
+## Group orders and weather
+
+- **Group orders:** press "Order with friends" and share the link. Friends join with a name, diet and allergies, without an account, and add dishes to the same cart. Each dish is checked against the person who added it. Only the host can place the order. Links last 24 hours or until the order is placed.
+- **Weather:** Genie knows the current weather in your city, so "something for this weather" works. It comes from [Open-Meteo](https://open-meteo.com), which gets only the city centre, never an address. If it is down, ordering carries on without it.
+
 ## Eval results
 
-`npm run eval` runs 45 intents (the 40 samples plus 5 of ours in `evals/extra.json`) against the real model, each as a fresh user. Full transcripts: [evals/results.json](evals/results.json).
+`npm run eval` runs 46 intents (the 40 samples plus 6 of ours in `evals/extra.json`) against the real model, each as a fresh user. Full transcripts: [evals/results.json](evals/results.json).
 
 | Metric | Value |
 |---|---|
 | Model | zai-org/glm-5.3-flash |
 | Date | 2026-12-27 |
 | Task success, sample intents | 40/40 (100%) |
-| Task success, our extra cases | 5/5 (100%) |
+| Task success, our extra cases | 6/6 (100%) |
 | Constraint violations | 0 |
 | Average tool calls per task | 3.0 |
-| Latency per task (average) | 8.5 s |
-| Latency per reply (median / p95) | 4.8 s / 9.2 s |
-| Tokens per task (in / out) | 9548 / 534 |
+| Latency per task (average) | 10.6 s |
+| Latency per reply (median / p95) | 5.8 s / 9.2 s |
+| Tokens per task (in / out) | 9300 / 538 |
 | Cost per task (estimate) | $0.0017 at $0.15 in, $0.5 out per million tokens |
 
 No failures.
 
 Read these honestly:
 
-- The first full run scored **29/40**. We fixed Genie using those failures, so 40/40 is on intents we tuned against, not unseen ones. Two full runs in a row gave 40/40. The model is not deterministic, so expect an occasional miss.
+- The first full run scored **29/40**. We fixed Genie using those failures, so 40/40 is on intents we tuned against, not unseen ones. Three full runs since then gave 40/40. The model is not deterministic, so expect an occasional miss.
 - We also corrected the grader. Some requests can't be met: no open restaurant in Pune sells chicken biryani, and Mumbai and Hyderabad have no nut-free vegetarian dessert under ₹150. There, a pass means saying so and naming a real alternative.
 - Checks are code, not another LLM: they look at the cart, the order and the order of events. "Constraint violations" covers diet, allergens, price limit, address, and ordering without a yes.
 - Cost uses the public GLM 5.3 Flash list price ($0.15 in, $0.50 out per million tokens), not a bill from our provider.
@@ -91,4 +96,4 @@ Chat is limited per IP and in total per day so nobody can drain the key; see `.e
 
 ## Not included
 
-Group orders and weather suggestions. Payments are not simulated.
+Payments are not simulated, so a group order has no bill splitting. The evals cover single users; group orders are covered by `npm test`.

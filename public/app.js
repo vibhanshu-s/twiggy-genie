@@ -37,7 +37,7 @@ async function readEvents(res, onEvent) {
     for (const e of events) if (e.startsWith("data: ")) onEvent(JSON.parse(e.slice(6)));
   }
 }
-const show = (view) => { for (const v of ["welcome", "profile", "app"]) $(v).hidden = v !== view; };
+const show = (view) => { for (const v of ["welcome", "join", "profile", "app"]) $(v).hidden = v !== view; };
 
 // ---------- sign in ----------
 function signOut() { token = null; localStorage.removeItem("twiggy_token"); location.reload(); }
@@ -61,9 +61,9 @@ $("demo").addEventListener("click", async () => {
 $("signOut").addEventListener("click", async () => { await api("/api/logout", { method: "POST" }).catch(() => {}); signOut(); });
 
 // ---------- profile ----------
-$("allergens").append(...Object.entries(ALLERGENS).map(([value, label]) =>
+for (const box of document.querySelectorAll(".allergens")) box.append(...Object.entries(ALLERGENS).map(([value, label]) =>
   el("label", { className: "choice" }, el("input", { type: "checkbox", name: "allergens", value }), el("span", { textContent: label }))));
-$("diets").append(...Object.entries(DIETS).map(([value, label]) =>
+for (const box of document.querySelectorAll(".diets")) box.append(...Object.entries(DIETS).map(([value, label]) =>
   el("label", { className: "choice" }, el("input", { type: "radio", name: "diet", value }), el("span", { textContent: label }))));
 
 function openProfile(u, isNew = false) {
@@ -72,6 +72,9 @@ function openProfile(u, isNew = false) {
   for (const box of f.allergens) box.checked = u.allergens.includes(box.value);
   $("profileTitle").textContent = isNew ? "What should Genie know?" : "Your profile";
   $("cancelProfile").hidden = isNew;
+  // In a friend's group order the city and address shown are the host's, so they aren't ours to save.
+  for (const field of ["city", "address"]) f[field].disabled = !!u.group;
+  $("addressField").hidden = !!u.group;
   $("profileError").textContent = "";
   show("profile");
 }
@@ -84,14 +87,16 @@ $("profileForm").addEventListener("submit", async (e) => {
   // Keep allergies that aren't one of the seven boxes (set through the API) instead of silently dropping them.
   const other = (me?.allergens ?? []).filter((a) => !(a in ALLERGENS));
   try {
-    await api("/api/me", { method: "PUT", body: { city: f.get("city"), diet: f.get("diet"), budget: Number(f.get("budget")),
+    await api("/api/me", { method: "PUT", body: { city: f.get("city") ?? undefined, diet: f.get("diet"), budget: Number(f.get("budget")),
       address: f.get("address") || undefined, allergens: [...f.getAll("allergens"), ...other] } });
     await start();
   } catch (err) { $("profileError").textContent = err.message; }
 });
 
 // ---------- cart and order panel ----------
+let cartShown = "";
 function renderCart(cart) {
+  cartShown = JSON.stringify(cart.items);
   const count = cart.items?.reduce((s, i) => s + i.quantity, 0) ?? 0;
   $("cartToggle").textContent = count ? `Cart: ${plural(count, "item")}, ${rupees(cart.total)}` : "Cart";
   if (!count) return $("cart").replaceChildren(el("p", { className: "muted", textContent: "Nothing here yet. Tell Genie what you're craving and it fills up as you chat." }));
@@ -105,11 +110,68 @@ function renderCart(cart) {
     el("p", { className: "from", textContent: cart.restaurant.name }),
     el("ul", { className: "lines" }, ...cart.items.map((i) => el("li", {},
       el("span", { className: "name", textContent: i.name }), el("span", { className: "num", textContent: rupees(i.line_total) }),
-      el("span", { className: "qty" }, step("−", i, i.quantity - 1), el("span", { textContent: i.quantity }), step("+", i, i.quantity + 1))))),
+      i.yours === false ? el("span", { className: "by", textContent: `${i.quantity} for ${i.added_by}` }) : el("span", { className: "qty" }, step("−", i, i.quantity - 1), el("span", { textContent: i.quantity }), step("+", i, i.quantity + 1))))),
     el("p", { className: "total" }, el("span", { textContent: "Total" }), el("span", { textContent: rupees(cart.total) })),
     el("p", { className: "muted", textContent: `About ${cart.eta_minutes} min to ${me.address}` }),
     ...cart.warnings.map((w) => el("p", { className: "warn", textContent: w })));
 }
+
+// ---------- group order ----------
+let group = null, groupTimer;
+function renderGroup() {
+  const act = (label, run, className = "") => el("button", { type: "button", className, textContent: label,
+    on: { click: async () => { try { await run(); } catch (err) { notice(err.message); } } } });
+  if (!group) return $("group").replaceChildren(act("Order with friends", async () => { group = await api("/api/group", { method: "POST" }); renderGroup(); watchGroup(); }));
+  const host = group.role === "host", link = `${location.origin}/index.html#join=${group.code}`;
+  $("group").replaceChildren(
+    el("h2", { textContent: host ? "Group order" : `${group.host}'s group order` }),
+    el("p", { className: "muted", textContent: host
+      ? "Friends with this link can add their own dishes. Only you can place the order. The link lasts 24 hours."
+      : `Tell Genie what you'd like. ${group.host} places the order for everyone.` }),
+    ...(host ? [el("input", { value: link, readOnly: true, attrs: { "aria-label": "Group order link" }, on: { focus: (e) => e.target.select() } })] : []),
+    el("p", { textContent: group.guests.length ? `Joined: ${group.guests.join(", ")}` : "Nobody has joined yet." }),
+    el("div", { className: "actions" },
+      host && act("Copy link", async () => { await navigator.clipboard.writeText(link); notice("Link copied. Send it to your friends."); }, "primary"),
+      act(host ? "End group order" : "Leave", async () => { await api("/api/group", { method: "DELETE" }); await start(); }, "quiet")));
+}
+/** Keeps everyone's cart in step while a group order is open. */
+function watchGroup() {
+  clearTimeout(groupTimer);
+  if (!group) return;
+  groupTimer = setTimeout(async () => {
+    if (!busy && !document.hidden) try {
+      const [next, cart] = await Promise.all([api("/api/group"), api("/api/cart")]);
+      if (!busy) {
+        if (!next) { const { host, role } = group; await start(); if (role === "guest") notice(`${host}'s group order has closed.`); return; }
+        const changed = JSON.stringify(cart.items) !== cartShown;
+        if (JSON.stringify(next) !== JSON.stringify(group)) { group = next; renderGroup(); }
+        if (changed) { renderCart(cart); retirePreview("Cart changed. Ask Genie to preview it again."); }
+      }
+    } catch { /* try again on the next tick */ }
+    watchGroup();
+  }, 4000);
+}
+const joinCode = () => location.hash.match(/^#join=([\w-]+)$/)?.[1];
+const leaveJoin = () => { history.replaceState(null, "", location.pathname); return start(); };
+async function openJoin() {
+  const { host } = await api(`/api/group/${joinCode()}`);
+  if (token) me = await api("/api/me");
+  const f = $("joinForm").elements;
+  $("joinTitle").textContent = `Join ${host}'s group order`;
+  f.name.value = me?.name ?? ""; f.diet.value = me?.diet ?? "veg";
+  for (const box of f.allergens) box.checked = !!me?.allergens.includes(box.value);
+  show("join");
+}
+$("skipJoin").addEventListener("click", leaveJoin);
+$("joinForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target), other = (me?.allergens ?? []).filter((a) => !(a in ALLERGENS));
+  try {
+    signedIn((await api(`/api/group/${joinCode()}/join`, { method: "POST", body: { name: f.get("name"), diet: f.get("diet"), allergens: [...f.getAll("allergens"), ...other] } })).token);
+    await leaveJoin();
+  } catch (err) { $("joinError").textContent = err.message; }
+});
+window.addEventListener("hashchange", () => { if (joinCode()) start(); });
 
 let tracking = 0;
 async function track(id) {
@@ -180,7 +242,7 @@ function retirePreview(note) {
 }
 const previewCard = (p) => el("section", { className: "preview", attrs: { "aria-label": "Order preview" } },
   el("h3", { textContent: p.restaurant.name }),
-  el("ul", { className: "lines" }, ...p.items.map((i) => el("li", {}, el("span", { className: "name", textContent: `${i.quantity} × ${i.name}` }), el("span", { className: "num", textContent: rupees(i.line_total) })))),
+  el("ul", { className: "lines" }, ...p.items.map((i) => el("li", {}, el("span", { className: "name", textContent: `${i.quantity} × ${i.name}${i.yours === false ? ` (${i.added_by})` : ""}` }), el("span", { className: "num", textContent: rupees(i.line_total) })))),
   el("p", { className: "total" }, el("span", { textContent: "Total" }), el("span", { textContent: rupees(p.total) })),
   el("p", { className: "muted", textContent: `About ${p.eta_minutes} min to ${p.delivery_address}` }),
   ...p.warnings.map((w) => el("p", { className: "warn", textContent: w })),
@@ -212,7 +274,7 @@ async function send(text) {
       if (e.type === "tool") { bubble = null; log.insertBefore(traceLine(e), thinking); }
       if (e.type === "preview") { preview = e.preview; renderCart(preview); }
       if (e.type === "cart") renderCart(e.cart);
-      if (e.type === "order") track(e.order.order_id);
+      if (e.type === "order") { track(e.order.order_id); group = null; renderGroup(); }
       if (e.type === "error") notice(e.message);
       log.scrollTop = log.scrollHeight;
     });
@@ -240,7 +302,7 @@ $("mic").addEventListener("click", () => {
 });
 
 // ---------- start ----------
-let hasOrders = false;
+let hasOrders = false, weather = null;
 function greet() {
   livePreview = null;
   log.replaceChildren();
@@ -248,18 +310,27 @@ function greet() {
   genie(`Hi! What are you craving? I'll stick to ${DIETS[me.diet].toLowerCase()} food in ${me.city}${avoid.length ? `, with no ${avoid.join(" or ")}` : ""}.`);
   const hour = new Date().getHours();
   const meal = hour < 11 ? "A light breakfast" : hour < 16 ? `Lunch under ₹${Math.min(me.budget, 300)}` : hour < 19 ? "An evening snack" : "Something spicy for dinner";
-  const ideas = [meal, "Kuch teekha, 300 ke andar", hasOrders ? "My usual" : "Dosa in 30 minutes"];
+  const ideas = [weather?.idea ?? meal, "Kuch teekha, 300 ke andar", hasOrders ? "My usual" : "Dosa in 30 minutes"];
   $("ideas").replaceChildren(...ideas.map((t) => el("button", { type: "button", textContent: t, on: { click: () => send(t) } })));
   $("ideas").hidden = false;
 }
 async function start() {
+  clearTimeout(groupTimer);
+  if (joinCode()) try { return await openJoin(); } catch (err) {
+    history.replaceState(null, "", location.pathname);
+    await start();
+    return token ? notice(err.message) : void ($("authError").textContent = err.message);
+  }
   if (!token) return show("welcome");
   try {
     me = await api("/api/me");
-    const [cart, orders] = await Promise.all([api("/api/cart"), api("/api/orders")]);
+    let cart, orders;
+    [cart, orders, group, weather] = await Promise.all([api("/api/cart"), api("/api/orders"), api("/api/group"), api("/api/weather").catch(() => null)]);
     hasOrders = orders.length > 0;
     show("app");
     renderCart(cart);
+    renderGroup();
+    watchGroup();
     greet();
     const live = orders.find((o) => o.status !== "DELIVERED" && o.status !== "CANCELLED");
     if (live) track(live.order_id);

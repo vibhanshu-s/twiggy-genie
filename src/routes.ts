@@ -4,8 +4,10 @@ import { chat, resetSession } from "./agent.js";
 import { evalUser, login, ProfileInput, revokeToken, signup, updateProfile, userFromToken, type User } from "./auth.js";
 import * as c from "./commerce.js";
 import { q } from "./db.js";
+import { groupInfo, groupOf, joinGroup, leaveGroup, startGroup } from "./group.js";
 import { handleMcp } from "./mcp.js";
 import { chatLimit, loginLimit, mcpLimit, tokenLimit } from "./ratelimit.js";
+import { weatherFor } from "./weather.js";
 
 export const api = express.Router();
 api.use(express.json({ limit: "100kb" }));
@@ -35,8 +37,30 @@ api.post("/api/login", loginLimit, async (req, res) => {
 });
 api.post("/api/logout", requireUser, async (req, res) => { await revokeToken(bearer(req)!); res.json({ ok: true }); });
 api.post("/api/eval/token", tokenLimit, async (req, res) => { res.json({ token: await evalUser(ProfileInput.parse(req.body ?? {})) }); });
-api.get("/api/me", requireUser, (_req, res) => { res.json(me(res)); });
+api.get("/api/me", requireUser, (_req, res) => {
+  const { lat, lng, ...u } = me(res);
+  res.json(u.group ? { ...u, group: { host: u.group.host } } : { ...u, lat, lng }); // a guest doesn't get the host's location
+});
 api.put("/api/me", requireUser, async (req, res) => { res.json(await updateProfile(me(res).id, ProfileInput.parse(req.body))); });
+
+api.get("/api/weather", requireUser, async (_req, res) => { res.json(await weatherFor(me(res).city)); });
+
+// ---- group orders ----
+const code = (req: Request) => String(req.params.code);
+api.get("/api/group", requireUser, async (_req, res) => { res.json(await groupOf(me(res))); });
+api.post("/api/group", requireUser, async (_req, res) => { res.json(await startGroup(me(res))); });
+api.delete("/api/group", requireUser, async (_req, res) => { await leaveGroup(me(res)); res.json({ ok: true }); });
+api.get("/api/group/:code", tokenLimit, async (req, res) => { res.json(await groupInfo(code(req))); });
+/** Friends join with their own token, or without one: they then get a new guest account and its token. */
+api.post("/api/group/:code/join", tokenLimit, async (req, res) => {
+  const profile = ProfileInput.pick({ name: true, diet: true, allergens: true }).parse(req.body ?? {});
+  await groupInfo(code(req)); // a dead link must not create accounts
+  const token = (await userFromToken(bearer(req))) ? bearer(req)! : await evalUser(profile);
+  const user = (await userFromToken(token))!;
+  await joinGroup(user, code(req));
+  await updateProfile(user.id, profile);
+  res.json({ token });
+});
 
 // ---- commerce ----
 const num = z.coerce.number().optional();

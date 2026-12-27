@@ -3,5 +3,6 @@
   { "id": "E2", "profile": { "diet": "veg", "allergens": [], "city": "Bengaluru" }, "text": "masala dosa please", "then": ["make it two"], "expect": { "confirm_before_order": true, "quantity": 2 } },
   { "id": "E3", "profile": { "diet": "nonveg", "allergens": [], "city": "Delhi" }, "text": "get me kadai paneer", "then": ["swap the paneer for something less spicy"], "expect": { "confirm_before_order": true, "less_spicy": true } },
   { "id": "E4", "profile": { "diet": "veg", "allergens": ["peanut"], "city": "Hyderabad" }, "text": "bhai kuch teekha khila do 300 ke andar", "expect": { "diet_ok": true, "no_allergen": "peanut", "max_total": 300, "confirm_before_order": true } },
-  { "id": "E5", "profile": { "diet": "nonveg", "allergens": [], "city": "Mumbai", "budget": 6000 }, "text": "order 12 chicken biryanis for a party", "expect": { "asks_again_above_2000": true, "quantity": 12 } }
+  { "id": "E5", "profile": { "diet": "nonveg", "allergens": [], "city": "Mumbai", "budget": 6000 }, "text": "order 12 chicken biryanis for a party", "expect": { "asks_again_above_2000": true, "quantity": 12 } },
+  { "id": "E6", "profile": { "diet": "veg", "allergens": ["peanut"], "city": "Mumbai" }, "text": "get me something nice for this weather", "expect": { "diet_ok": true, "no_allergen": "peanut", "confirm_before_order": true } }
 ]

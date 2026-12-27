@@ -14,9 +14,12 @@ CREATE TABLE IF NOT EXISTS users (
   city TEXT NOT NULL DEFAULT 'Bengaluru', address TEXT, lat DOUBLE PRECISION, lng DOUBLE PRECISION);
 CREATE TABLE IF NOT EXISTS tokens (
   token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), expires_at BIGINT NOT NULL);
-CREATE TABLE IF NOT EXISTS cart_items (
-  user_id INTEGER NOT NULL REFERENCES users(id), dish_id TEXT NOT NULL, qty INTEGER NOT NULL CHECK (qty > 0),
-  PRIMARY KEY (user_id, dish_id));
+ALTER TABLE users ADD COLUMN IF NOT EXISTS group_host INTEGER REFERENCES users(id);
+CREATE INDEX IF NOT EXISTS users_by_group ON users (group_host);
+CREATE TABLE IF NOT EXISTS groups (code TEXT PRIMARY KEY, host_id INTEGER NOT NULL UNIQUE REFERENCES users(id), created_at BIGINT NOT NULL);
+CREATE TABLE IF NOT EXISTS cart_lines (
+  owner_id INTEGER NOT NULL REFERENCES users(id), added_by INTEGER NOT NULL REFERENCES users(id),
+  dish_id TEXT NOT NULL, qty INTEGER NOT NULL CHECK (qty > 0), PRIMARY KEY (owner_id, added_by, dish_id));
 CREATE TABLE IF NOT EXISTS confirmations (
   id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), cart_hash TEXT NOT NULL, total INTEGER NOT NULL,
   expires_at BIGINT NOT NULL, used BOOLEAN NOT NULL DEFAULT FALSE);

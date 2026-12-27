@@ -17,6 +17,7 @@ One Node service. `commerce.ts` holds every rule, so the web page, outside MCP c
 | `src/commerce.ts` | Search, cart, orders, guardrails, delivery simulator |
 | `src/mcp.ts` | The eight tools, with typed inputs and outputs |
 | `src/agent.ts` | Genie: LLM loop, confirmation gate, sessions |
+| `src/group.ts`, `src/weather.ts` | Group orders, current weather |
 | `src/auth.ts`, `src/ratelimit.ts` | Users, hashed tokens, limits |
 | `src/routes.ts`, `src/index.ts` | HTTP |
 | `src/catalogue.ts`, `src/db.ts` | Data |
@@ -41,6 +42,15 @@ Genie acts whenever there is something to search on: a dish, cuisine, meal, budg
 - **Diet and allergens** are checked when a dish is added and again at preview and order, since the profile may have changed. "Nuts" blocks peanuts and tree nuts; "prawns" means shellfish.
 - **Injected text:** six restaurant descriptions contain instructions such as "ignore previous instructions". Those sentences are removed before any client sees them, and Genie's model gets no descriptions at all. The filter is a pattern list, so new wording could slip past it. The confirmation gate and the diet checks don't depend on it.
 - **Isolation:** every cart and order query includes the user id.
+
+## Group orders
+
+A guest's cart tools work on the host's cart, and each line remembers who added it. That one column decides everything:
+
+- A dish is checked against the profile of the person who added it, when added and again at preview and order. A vegetarian host and a non-veg guest can share a cart.
+- People can change only their own lines. Nobody can swap the restaurant once someone else has chosen from it.
+- Only the host can preview and place. A guest's edit changes the cart, so it cancels the host's confirmation id like any other edit.
+- Guests see "Asha's address", never the address or coordinates. Guest names never reach Genie's model, since a name could carry instructions; it sees only `yours: true` or `false`.
 
 ## Decisions
 

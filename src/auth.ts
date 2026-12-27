@@ -10,7 +10,7 @@ const TOKEN_TTL_MS = 30 * 24 * 60 * 60_000;
 
 export const Diet = z.enum(["veg", "jain", "eggetarian", "nonveg"]);
 export const ProfileInput = z.object({
-  name: z.string().max(100).optional(),
+  name: z.string().trim().max(40).regex(/^[\p{L}\p{M} .'-]*$/u, "Use letters only").optional(),
   diet: Diet.optional(),
   allergens: z.array(z.string().trim().toLowerCase().min(1).max(40)).max(30).optional(),
   budget: z.number().int().positive().max(100000).optional(),
@@ -23,9 +23,11 @@ export type Profile = z.infer<typeof ProfileInput>;
 export type User = {
   id: number; email: string | null; name: string | null; diet: z.infer<typeof Diet>;
   allergens: string[]; budget: number; city: string; address: string; lat: number; lng: number;
+  /** Set while this user is a guest in someone's group order. */
+  group?: { host_id: number; host: string };
 };
 
-const toUser = ({ password_hash, ...u }: Row) => u as User;
+const toUser = ({ password_hash, group_host, ...u }: Row) => u as User;
 
 export async function updateProfile(userId: number, p: Profile): Promise<User> {
   const [cur] = await q("SELECT * FROM users WHERE id=$1", [userId]);
@@ -49,7 +51,12 @@ async function issueToken(userId: number) {
 export async function userFromToken(token: string | undefined): Promise<User | undefined> {
   if (!token) return;
   const [u] = await q("SELECT u.* FROM tokens t JOIN users u ON u.id=t.user_id WHERE t.token_hash=$1 AND t.expires_at>$2", [hashToken(token), Date.now()]);
-  return u && toUser(u);
+  if (!u) return;
+  const [h] = u.group_host ? await q("SELECT * FROM users WHERE id=$1", [u.group_host]) : [];
+  if (!h) return toUser(u);
+  // A guest's food goes to the host, so distances and city are the host's. The address itself stays private.
+  const host = h.name || "your friend";
+  return { ...toUser(u), city: h.city, lat: h.lat, lng: h.lng, address: `${host}'s address`, group: { host_id: h.id, host } };
 }
 export const revokeToken = (token: string) => q("DELETE FROM tokens WHERE token_hash=$1", [hashToken(token)]);
 

@@ -46,8 +46,8 @@ label.field > * { font-weight: 400; }
 .demo { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 24px; }
 
 /* profile */
-#profile { min-height: 100%; display: grid; place-items: center; padding: 32px 24px; }
-#profileForm { width: min(560px, 100%); gap: 24px; }
+#profile, #join { min-height: 100%; display: grid; place-items: center; padding: 32px 24px; }
+#profileForm, #joinForm { width: min(560px, 100%); gap: 24px; }
 legend { font-weight: 600; margin-bottom: 8px; padding: 0; }
 .choices { display: flex; flex-wrap: wrap; gap: 8px; }
 .choice { position: relative; }
@@ -100,6 +100,10 @@ header .brand { font-weight: 700; font-size: 1.375rem; color: var(--accent); mar
 #side h2 { font-size: 1.25rem; margin-bottom: 8px; }
 .from { font-weight: 600; }
 .qty { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; }
+.by { grid-column: 1 / -1; color: var(--soft); overflow-wrap: anywhere; }
+#group { display: grid; gap: 8px; }
+#group h2 { margin: 0; }
+#group .actions { margin: 0; }
 .step { min-height: 32px; width: 32px; padding: 0; border-radius: 8px; line-height: 1; }
 .eta { font-weight: 600; margin: 12px 0 4px; }
 .steps { margin-top: 12px; }

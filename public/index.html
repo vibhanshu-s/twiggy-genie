@@ -37,16 +37,28 @@
   </div></main>
 </div>
 
+<main id="join" hidden>
+  <form id="joinForm">
+    <h1 id="joinTitle"></h1>
+    <p>Add your own dishes to the same cart. Genie checks each one against your diet and allergies.</p>
+    <label class="field">Your name <input name="name" maxlength="40" autocomplete="given-name" required></label>
+    <fieldset><legend>Diet</legend><div class="choices diets"></div></fieldset>
+    <fieldset><legend>Allergies</legend><div class="choices allergens"></div></fieldset>
+    <p id="joinError" class="warn" role="alert"></p>
+    <div class="actions"><button class="primary">Join the order</button><button id="skipJoin" type="button">Not now</button></div>
+  </form>
+</main>
+
 <main id="profile" hidden>
   <form id="profileForm">
     <h1 id="profileTitle">Your profile</h1>
-    <fieldset><legend>Diet</legend><div id="diets" class="choices"></div></fieldset>
-    <fieldset><legend>Allergies</legend><div id="allergens" class="choices"></div></fieldset>
-    <div class="pair">
+    <fieldset><legend>Diet</legend><div class="choices diets"></div></fieldset>
+    <fieldset><legend>Allergies</legend><div class="choices allergens"></div></fieldset>
+    <div class="pair" id="place">
       <label class="field">City <select name="city"><option>Bengaluru</option><option>Mumbai</option><option>Delhi</option><option>Hyderabad</option><option>Chennai</option><option>Pune</option></select></label>
       <label class="field">Usual budget (₹) <input name="budget" type="number" min="50" max="100000" required></label>
     </div>
-    <label class="field">Delivery address <input name="address" maxlength="300" autocomplete="street-address"></label>
+    <label class="field" id="addressField">Delivery address <input name="address" maxlength="300" autocomplete="street-address"></label>
     <p id="profileError" class="warn" role="alert"></p>
     <div class="actions"><button class="primary">Save profile</button><button id="cancelProfile" type="button">Back to chat</button></div>
   </form>
@@ -73,6 +85,7 @@
   </main>
   <aside id="side">
     <section><h2>Cart</h2><div id="cart"></div></section>
+    <section id="group" aria-label="Group order"></section>
     <section id="orderSection" hidden><h2>Your order</h2><div id="order"></div></section>
     <label class="speak"><input type="checkbox" id="speak"> Read replies aloud</label>
   </aside>
