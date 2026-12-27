@@ -7,11 +7,13 @@
     "start": "tsx src/index.ts",
     "build": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
+    "voice:prepare": "node scripts/fetch-voice-model.mjs",
     "test": "vitest run",
     "eval": "tsx evals/run.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.4",
+    "@huggingface/transformers": "4.3.2",
     "@modelcontextprotocol/sdk": "^1.32.3",
     "express": "^5.3.0",
     "pg": "^8.23.1",

@@ -400,7 +400,19 @@ document.addEventListener("keydown", (e) => {
 });
 
 // ---------- voice ----------
-const cancelVoice = mountVoice($("mic"), $("voiceStatus"), (text) => {
+async function transcribe(samples, signal) {
+  const response = await fetch("/api/transcribe", {
+    method: "POST",
+    headers: { "content-type": "application/octet-stream", authorization: `Bearer ${token}` },
+    body: samples,
+    signal,
+  });
+  if (response.status === 401) return { error: "Sign in again to use voice input." };
+  const result = await response.json().catch(() => ({}));
+  return response.ok ? result : { error: result.error ?? "Voice transcription is unavailable. Try again or type your message." };
+}
+
+const cancelVoice = mountVoice($("mic"), $("voiceStatus"), transcribe, (text) => {
   const draft = message.value.trimEnd();
   const prefix = draft ? draft + " " : "";
   const remaining = message.maxLength - prefix.length;

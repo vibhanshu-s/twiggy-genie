@@ -22,7 +22,7 @@ Any OpenAI-compatible API works: set `LLM_BASE_URL` and `LLM_MODEL`.
 
 Genie shows inline suggestions as you type a food request or cart edit. Press **Tab** or tap **Use** to fill the draft. Press **Esc** to dismiss it.
 
-For voice input, tap the mic to record, then tap it again to transcribe into the draft. Your browser downloads a speech model on first use and processes the recording on your device. Review the transcript before sending.
+For voice input, tap the mic to record, then tap it again to transcribe into the draft. Twiggy sends the short recording to its Vercel function, processes it with Whisper, and discards the audio. Review the transcript before sending. For local voice testing, run `npm run voice:prepare` first.
 
 ## Get a test token
 

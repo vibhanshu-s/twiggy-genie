@@ -6,7 +6,8 @@ import * as c from "./commerce.js";
 import { q } from "./db.js";
 import { groupInfo, groupOf, joinGroup, leaveGroup, startGroup } from "./group.js";
 import { handleMcp } from "./mcp.js";
-import { chatLimit, loginLimit, mcpLimit, tokenLimit } from "./ratelimit.js";
+import { chatLimit, loginLimit, mcpLimit, tokenLimit, voiceLimit } from "./ratelimit.js";
+import { MAX_VOICE_BYTES, transcribeRecording } from "./voice.js";
 import { weatherFor } from "./weather.js";
 
 export const api = express.Router();
@@ -87,6 +88,13 @@ const sse = (res: Response) => {
   res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache, no-transform", "x-accel-buffering": "no" });
   return (event: object) => { if (!res.writableEnded) res.write(`data: ${JSON.stringify(event)}\n\n`); };
 };
+api.post("/api/transcribe", requireUser, voiceLimit,
+  express.raw({ type: "application/octet-stream", limit: MAX_VOICE_BYTES, inflate: false }), async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    if (!Buffer.isBuffer(req.body)) return void res.status(415).json({ error: "A browser microphone recording is required." });
+    res.json({ text: await transcribeRecording(req.body) });
+  });
+
 api.post("/api/chat", requireUser, chatLimit, async (req, res) => {
   const { message } = z.object({ message: z.string().trim().min(1).max(1000) }).parse(req.body);
   const send = sse(res);

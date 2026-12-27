@@ -1,5 +1,5 @@
 const MAX_RECORDING_MS = 20_000;
-const TRANSCRIPTION_TIMEOUT_MS = 120_000;
+const TRANSCRIPTION_TIMEOUT_MS = 90_000;
 const SAMPLE_RATE = 16_000;
 
 const stopTracks = (stream) => stream?.getTracks().forEach((track) => track.stop());
@@ -29,9 +29,8 @@ function microphoneError(error) {
   return "Genie couldn’t start the microphone. Check your device settings and try again.";
 }
 
-export function mountVoice(button, status, onTranscript) {
+export function mountVoice(button, status, transcribe, onTranscript) {
   let active;
-  let worker;
   const label = "Speak your order";
   const show = (text = "", failed = false) => {
     status.textContent = text;
@@ -43,48 +42,16 @@ export function mountVoice(button, status, onTranscript) {
     button.setAttribute("aria-label", label);
     button.setAttribute("aria-pressed", "false");
   };
-  const discardWorker = () => {
-    worker?.terminate();
-    worker = undefined;
-  };
   const finish = (run, text, failed = false) => {
     if (active !== run) return;
     active = undefined;
     clearTimeout(run.timer);
-    run.cancelTranscription?.();
+    run.request?.abort();
     if (run.recorder?.state === "recording") run.recorder.stop();
     stopTracks(run.stream);
     resetButton();
     show(text, failed);
   };
-
-  function transcribe(samples, run) {
-    worker ??= new Worker(new URL("./voice-worker.js", import.meta.url), { type: "module" });
-    const current = worker;
-    return new Promise((resolve, reject) => {
-      const cleanup = () => {
-        clearTimeout(timeout);
-        run.cancelTranscription = undefined;
-        current.removeEventListener("message", result);
-        current.removeEventListener("error", fail);
-      };
-      const fail = () => {
-        cleanup();
-        discardWorker();
-        reject(new Error("Voice recognition unavailable"));
-      };
-      const result = ({ data }) => {
-        if (data.failed) return fail();
-        cleanup();
-        resolve(data.text);
-      };
-      const timeout = setTimeout(fail, TRANSCRIPTION_TIMEOUT_MS);
-      run.cancelTranscription = fail;
-      current.addEventListener("message", result);
-      current.addEventListener("error", fail);
-      current.postMessage(samples, [samples.buffer]);
-    });
-  }
 
   async function useRecording(run) {
     if (active !== run) return;
@@ -92,7 +59,7 @@ export function mountVoice(button, status, onTranscript) {
     stopTracks(run.stream);
     resetButton();
     button.disabled = true;
-    show(worker ? "Transcribing…" : "Preparing voice recognition. The first use downloads a speech model.");
+    show("Transcribing with Genie…");
     try {
       const recording = new Blob(run.chunks, { type: run.recorder.mimeType });
       if (!recording.size) return finish(run, "I didn’t hear anything. Try recording again.", true);
@@ -100,8 +67,11 @@ export function mountVoice(button, status, onTranscript) {
       if (active !== run) return;
       if (samples.length < SAMPLE_RATE / 5 || !samples.some((n) => Math.abs(n) > 0.005))
         return finish(run, "I didn’t hear anything. Try speaking closer to the mic.", true);
-      const text = await transcribe(samples, run);
+      run.request = new AbortController();
+      run.timer = setTimeout(() => run.request.abort(), TRANSCRIPTION_TIMEOUT_MS);
+      const { text, error } = await transcribe(samples, run.request.signal);
       if (active !== run) return;
+      if (error) return finish(run, error, true);
       if (!text) return finish(run, "I couldn’t make out the words. Try recording again.", true);
       finish(run, onTranscript(text) ? "Transcript added. Review it before sending." : "Your draft is full.", false);
     } catch {
@@ -143,7 +113,7 @@ export function mountVoice(button, status, onTranscript) {
       button.classList.add("listening");
       button.setAttribute("aria-label", "Stop recording");
       button.setAttribute("aria-pressed", "true");
-      show("Recording. Tap the mic when you’re done.");
+      show("Recording. Tap the mic to send the recording for transcription.");
       run.timer = setTimeout(() => stopRecording(run), MAX_RECORDING_MS);
     } catch (error) {
       finish(run, microphoneError(error), true);

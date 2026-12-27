@@ -33,6 +33,10 @@ export const chatLimit = limit((req) => [
   [`chat:day:${req.ip}`, env("CHAT_PER_DAY", 100), DAY],
   ["chat:day:all", env("CHAT_PER_DAY_TOTAL", 1000), DAY],
 ], "Too many messages. Please wait a little and try again.");
+export const voiceLimit = limit((req) => [
+  [`voice:min:${req.ip}`, env("VOICE_PER_MINUTE", 6), MINUTE],
+  ["voice:day:all", env("VOICE_PER_DAY_TOTAL", 300), DAY],
+], "Voice transcription has reached its limit. You can still type your message.");
 /** MCP calls never touch the LLM key, so these only stop floods. */
 export const mcpLimit = limit((req) => [[`mcp:${req.ip}`, env("MCP_PER_MINUTE", 600), MINUTE]], "Too many requests. Slow down.");
 export const tokenLimit = limit((req) => [[`token:${req.ip}`, env("TOKENS_PER_MINUTE", 120), MINUTE]], "Too many requests. Slow down.");
