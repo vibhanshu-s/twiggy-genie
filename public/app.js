@@ -94,9 +94,11 @@ $("profileForm").addEventListener("submit", async (e) => {
 });
 
 // ---------- cart and order panel ----------
-let cartShown = "";
+let cartShown = "", editableCart = false;
 function renderCart(cart) {
   cartShown = JSON.stringify(cart.items);
+  editableCart = !!cart.items?.some((item) => item.yours !== false);
+  refreshSuggestion();
   const count = cart.items?.reduce((s, i) => s + i.quantity, 0) ?? 0;
   $("cartToggle").textContent = count ? `Cart: ${plural(count, "item")}, ${rupees(cart.total)}` : "Cart";
   if (!count) return $("cart").replaceChildren(el("p", { className: "muted", textContent: "Nothing here yet. Tell Genie what you're craving and it fills up as you chat." }));
@@ -213,6 +215,73 @@ function renderOrder(o) {
 
 // ---------- chat ----------
 const log = $("log");
+const message = $("message");
+const ghost = $("messageGhost");
+const acceptSuggestion = $("acceptSuggestion");
+let completion = "", dismissedValue, composing = false;
+
+function refreshSuggestion() {
+  const draft = message.value;
+  const prefix = draft.trimStart();
+  let match;
+  if (me && prefix.trim().length >= 2 && draft !== dismissedValue && !busy && !composing
+      && message.parentElement.contains(document.activeElement)
+      && message.selectionStart === draft.length && message.selectionEnd === draft.length) {
+    const budget = Math.min(me.budget, 300);
+    const prompts = [
+      ...(editableCart ? ["Make it two", "Make it less spicy", "Swap this for something milder", "Preview my cart"] : []),
+      ...(hasOrders ? ["My usual order", "Track my order"] : []),
+      `Something spicy under ₹${budget}`, `Lunch under ₹${budget}`, `Dinner under ₹${budget}`,
+      "Dosa in 30 minutes", "Paneer biryani for two", "A light vegetarian lunch", "A light Jain lunch",
+      "Order a vegetarian dinner", "Get me something light", "Find me a quick snack", "I want a masala dosa",
+      "Something for this weather", `Kuch teekha, ${budget} ke andar`,
+    ];
+    const lowerPrefix = prefix.toLowerCase();
+    match = prompts.find((p) => p.length > prefix.length && p.toLowerCase().startsWith(lowerPrefix));
+  }
+  completion = match?.slice(prefix.length) ?? "";
+  ghost.hidden = acceptSuggestion.hidden = !completion;
+  const status = $("suggestionStatus");
+  const announcement = match ? `Suggested message: ${match}. Press Tab or use the suggestion button to accept.` : "";
+  if (status.textContent !== announcement) status.textContent = announcement;
+  if (!match) return;
+  $("ghostPrefix").textContent = draft;
+  $("ghostSuffix").textContent = completion;
+  acceptSuggestion.setAttribute("aria-label", `Use suggestion: ${match}`);
+  ghost.scrollLeft = message.scrollLeft;
+}
+
+function insertSuggestion() {
+  if (!completion) return;
+  const end = message.value.length;
+  message.setRangeText(completion, end, end, "end");
+  dismissedValue = message.value;
+  message.focus();
+  refreshSuggestion();
+}
+
+message.addEventListener("input", () => { dismissedValue = undefined; refreshSuggestion(); });
+message.addEventListener("focus", refreshSuggestion);
+message.addEventListener("click", refreshSuggestion);
+message.addEventListener("selectionchange", refreshSuggestion);
+message.addEventListener("scroll", () => { ghost.scrollLeft = message.scrollLeft; });
+message.addEventListener("compositionstart", () => { composing = true; refreshSuggestion(); });
+message.addEventListener("compositionend", () => { composing = false; refreshSuggestion(); });
+message.parentElement.addEventListener("focusout", (e) => {
+  if (!message.parentElement.contains(e.relatedTarget)) {
+    completion = "";
+    ghost.hidden = acceptSuggestion.hidden = true;
+    $("suggestionStatus").textContent = "";
+  }
+});
+message.addEventListener("keydown", (e) => {
+  if (!completion || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  if (e.key === "Tab") { e.preventDefault(); insertSuggestion(); }
+  if (e.key === "Escape") { e.preventDefault(); dismissedValue = message.value; refreshSuggestion(); }
+});
+acceptSuggestion.addEventListener("click", insertSuggestion);
+acceptSuggestion.addEventListener("pointerdown", (e) => { e.preventDefault(); });
+
 function add(node) { log.append(node); log.scrollTop = log.scrollHeight; return node; }
 const notice = (text) => add(el("p", { className: "notice", textContent: text }));
 const genie = (text) => add(el("div", { className: "msg genie", textContent: text }));
@@ -255,7 +324,9 @@ async function send(text) {
   if (busy || !text) return;
   busy = true;
   $("sendButton").disabled = true;
-  $("message").value = "";
+  message.value = "";
+  dismissedValue = undefined;
+  refreshSuggestion();
   $("ideas").hidden = true;
   retirePreview();
   add(el("div", { className: "msg user", textContent: text }));
@@ -284,8 +355,9 @@ async function send(text) {
   if (spoken && $("speak").checked) speechSynthesis.speak(Object.assign(new SpeechSynthesisUtterance(spoken), { lang: "en-IN" }));
   busy = false;
   $("sendButton").disabled = false;
+  refreshSuggestion();
 }
-$("composer").addEventListener("submit", (e) => { e.preventDefault(); send($("message").value); });
+$("composer").addEventListener("submit", (e) => { e.preventDefault(); if (!composing) send(message.value); });
 $("newChat").addEventListener("click", async () => { if (busy) return; await api("/api/chat/reset", { method: "POST" }).catch((e) => notice(e.message)); greet(); });
 $("cartToggle").addEventListener("click", () => { const open = $("side").classList.toggle("open"); $("cartToggle").setAttribute("aria-expanded", open); });
 

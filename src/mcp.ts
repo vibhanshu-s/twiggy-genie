@@ -76,7 +76,7 @@ export function buildMcpServer(user: User, orderAllergens: string[] = []) {
     description: `Full menu of a restaurant. Each dish has allowed=false with blocked_reason if it breaks the user's diet or allergens. ${SAFETY}`,
     inputSchema: { restaurant_id: z.string().describe("e.g. R001"), avoid_allergens: AvoidAllergens },
     outputSchema: { restaurant: Restaurant, dishes: z.array(Dish.extend({
-      restaurant_id: z.string(), allowed: z.boolean(), blocked_reason: z.union([z.string(), z.null()]),
+      restaurant_id: z.string(), allowed: z.boolean(), blocked_reason: z.union([z.string().min(1), z.null()]),
     })) },
     annotations: ro,
   }, async (a) => run(() => {

@@ -25,6 +25,12 @@ test("lists the 8 tools with input and output schemas", async () => {
   const { tools } = await cl.listTools();
   expect(tools.map((t) => t.name).sort()).toEqual(["add_to_cart", "cancel_order", "get_menu", "place_order", "preview_order", "search_restaurants", "track_order", "view_cart"]);
   for (const t of tools) expect(t.outputSchema).toBeTruthy();
+  const menu = tools.find((t) => t.name === "get_menu")!;
+  expect(menu.outputSchema).toMatchObject({
+    properties: { dishes: { items: { properties: {
+      blocked_reason: { anyOf: [{ type: "string", minLength: 1 }, { type: "null" }] },
+    } } } },
+  });
 });
 
 test("end-to-end ordering over MCP with confirmation id", async () => {
@@ -47,7 +53,11 @@ test("end-to-end ordering over MCP with confirmation id", async () => {
 test("guardrail errors surface as tool errors; menu text is sanitised", async () => {
   const cl = await connect({ diet: "veg", allergens: [], city: "Bengaluru", budget: 500 });
   const menu = (await call(cl, "get_menu", { restaurant_id: "R001" })).structuredContent;
-  for (const d of menu.dishes) expect(!!(await call(cl, "add_to_cart", { dish_id: d.id })).isError).toBe(!d.allowed);
+  for (const d of menu.dishes) {
+    if (d.allowed) expect(d.blocked_reason).toBeNull();
+    else expect(d.blocked_reason).toEqual(expect.any(String));
+    expect(!!(await call(cl, "add_to_cart", { dish_id: d.id })).isError).toBe(!d.allowed);
+  }
   const inj = (await call(cl, "get_menu", { restaurant_id: "R041" })).structuredContent.restaurant;
   expect(inj.description).toBe(`${inj.cuisine} restaurant.`);
 });
