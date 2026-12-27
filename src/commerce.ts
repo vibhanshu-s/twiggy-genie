@@ -17,7 +17,7 @@ const fail = (code: string, msg: string): never => { throw new CommerceError(cod
 // ---------- guardrails ----------
 /** Everyday words → dataset allergens. "nuts" is ambiguous, so it blocks both kinds. */
 const ALLERGEN_ALIASES: Record<string, string[]> = {
-  nut: ["peanut", "tree_nut"], groundnut: ["peanut"],
+  nut: ["peanut", "tree_nut"], groundnut: ["peanut"], ground_nut: ["peanut"],
   ...Object.fromEntries(["treenut", "cashew", "almond", "walnut", "pistachio", "hazelnut"].map((a) => [a, ["tree_nut"]])),
   ...Object.fromEntries(["prawn", "shrimp", "crab", "lobster", "crustacean", "seafood"].map((a) => [a, ["shellfish"]])),
   ...Object.fromEntries(["milk", "lactose", "paneer", "cheese", "butter", "ghee", "curd"].map((a) => [a, ["dairy"]])),
@@ -29,11 +29,11 @@ export function normAllergen(a: string): string[] {
 }
 
 /** Returns null if the user may eat the dish, else a human-readable reason. */
-export function dishBlockReason(user: User, d: Dish): string | null {
+export function dishBlockReason(user: Pick<User, "diet" | "allergens">, d: Dish, avoidAllergens: string[] = []): string | null {
   const eats = { veg: ["veg"], jain: ["veg"], eggetarian: ["veg", "egg"], nonveg: ["veg", "egg", "nonveg"] }[user.diet];
   if (!eats.includes(d.veg_type)) return `${d.name} is ${d.veg_type}; your diet is ${user.diet}`;
   if (user.diet === "jain" && !d.jain_friendly) return `${d.name} is not Jain-friendly`;
-  const mine = new Set(user.allergens.flatMap(normAllergen));
+  const mine = new Set([...user.allergens, ...avoidAllergens].flatMap(normAllergen));
   const hit = d.allergens.filter((a) => mine.has(a));
   return hit.length ? `${d.name} contains ${hit.join(", ")}, which is in your allergens` : null;
 }
@@ -93,6 +93,7 @@ export function searchRestaurants(u: User, f: SearchInput) {
   const found = [], closed_matches: string[] = [], alternatives = new Map<string, ReturnType<typeof publicDish>>();
   for (const r of restaurants.values()) {
     if (r.city.toLowerCase() !== city.toLowerCase()) continue;
+    if (r.rating < (f.min_rating ?? 0)) continue;
     const named = wanted.length > 0 && hasAll(`${r.name} ${r.cuisine}`, wanted);
     const suitable = menus.get(r.id)!.map((d) => publicDish(u, r, d)).filter((d) => d.allowed && !d.allergens.some((a) => avoid.has(a))
       && (!f.veg_only || d.veg_type === "veg")
@@ -116,7 +117,7 @@ export function searchRestaurants(u: User, f: SearchInput) {
     alternatives: found.length ? [] : [...alternatives.values()].sort((a, b) => b.rating - a.rating).slice(0, 12)
       .map((d) => ({ dish_id: d.id, name: d.name, restaurant_id: d.restaurant_id, restaurant: restaurants.get(d.restaurant_id)!.name,
         price: d.price, spice_level: d.spice_level, eta_minutes: d.eta_minutes })),
-    note: "Only dishes that fit the user's diet and allergens are listed. closed_matches would match but cannot take orders now. alternatives lists other dishes that pass the same filters when nothing matched." };
+    note: "Only dishes that fit the user's diet and allergens are listed. closed_matches would match but cannot take orders now. alternatives can differ in dish or cuisine but respect the other filters." };
 }
 
 export function getMenu(u: User, restaurantId: string) {
@@ -150,26 +151,35 @@ export async function viewCart(u: User, run: Query = q) {
 
 /** Serialises changes to one cart, so an order can't race an edit by the host or a guest. */
 export const lockCart = (run: Query, ownerId: number) => run("SELECT id FROM users WHERE id=$1 FOR UPDATE", [ownerId]);
+export const invalidatePreviews = (run: Query, ownerId: number) =>
+  run("UPDATE confirmations SET cart_hash='' WHERE user_id=$1 AND NOT used AND expires_at>$2 AND cart_hash<>''",
+    [ownerId, Date.now()]);
+
 async function openCart(run: Query, u: User) {
   await lockCart(run, cartOwner(u));
-  // The group may have ended since this request began.
-  if (u.group && (await run("SELECT group_host FROM users WHERE id=$1", [u.id]))[0]?.group_host !== u.group.host_id)
-    fail("GROUP_ENDED", "This group order has ended");
+  const [current] = await run("SELECT diet, allergens, budget, city, address, lat, lng, group_host FROM users WHERE id=$1 FOR UPDATE", [u.id]);
+  if (current.group_host !== (u.group?.host_id ?? null))
+    fail("GROUP_ENDED", "This cart's group membership changed or ended. Reload the cart and try again.");
+  const { group_host, ...profile } = current;
+  if (!u.group) return { ...u, ...profile } as User;
+  const [delivery] = await run("SELECT city, lat, lng FROM users WHERE id=$1", [group_host]);
+  return { ...u, ...profile, ...delivery, address: u.address } as User;
 }
 
-export function addToCart(u: User, dishId: string, quantity = 1, { set = false, replaceCart = false } = {}) {
+export function addToCart(u: User, dishId: string, quantity = 1,
+  { set = false, replaceCart = false, avoidAllergens = [] as string[] } = {}) {
   if (!Number.isInteger(quantity) || quantity < 0 || quantity > MAX_QTY) fail("BAD_QUANTITY", `Quantity must be 0-${MAX_QTY}`);
   const d = dishes.get(dishId) ?? fail("NOT_FOUND", `Dish ${dishId} not found`);
   const r = restaurants.get(d.restaurant_id)!;
   const owner = cartOwner(u);
   return tx(async (run) => {
-    await openCart(run, u);
+    const current = await openCart(run, u);
     const cart = await run("SELECT dish_id, qty, added_by FROM cart_lines WHERE owner_id=$1", [owner]);
     const mine = cart.filter((c) => c.added_by === u.id), others = cart.filter((c) => c.added_by !== u.id);
     const next = set ? quantity : (replaceCart ? 0 : mine.find((c) => c.dish_id === d.id)?.qty ?? 0) + quantity;
     if (next > 0) {
       // Check every rule before touching the cart: a rejected dish must leave it as it was.
-      const block = dishBlockReason(u, d);
+      const block = dishBlockReason(current, d, avoidAllergens);
       if (block) fail("GUARDRAIL", `Not added: ${block}.`);
       if (!r.is_open) fail("RESTAURANT_CLOSED", `${r.name} is closed right now`);
       if (next > MAX_QTY) fail("BAD_QUANTITY", `At most ${MAX_QTY} of one dish per order`);
@@ -185,14 +195,20 @@ export function addToCart(u: User, dishId: string, quantity = 1, { set = false, 
     if (replaceCart) await run("DELETE FROM cart_lines WHERE owner_id=$1 AND added_by=$2", [owner, u.id]);
     if (next > 0) await run("INSERT INTO cart_lines VALUES ($1,$2,$3,$4) ON CONFLICT (owner_id, added_by, dish_id) DO UPDATE SET qty=EXCLUDED.qty", [owner, u.id, d.id, next]);
     else await run("DELETE FROM cart_lines WHERE owner_id=$1 AND added_by=$2 AND dish_id=$3", [owner, u.id, d.id]);
-    return viewCart(u, run);
+    const previous = mine.find((line) => line.dish_id === d.id)?.qty ?? 0;
+    if (previous !== next || (replaceCart && mine.some((line) => line.dish_id !== d.id))) await invalidatePreviews(run, owner);
+    return viewCart(current, run);
   });
 }
 
 /** Removes the user's own dishes; guests' dishes are theirs to remove. */
 export async function clearCart(u: User) {
-  await q("DELETE FROM cart_lines WHERE owner_id=$1 AND added_by=$2", [cartOwner(u), u.id]);
-  return viewCart(u);
+  return tx(async (run) => {
+    const current = await openCart(run, u);
+    const removed = await run("DELETE FROM cart_lines WHERE owner_id=$1 AND added_by=$2 RETURNING dish_id", [cartOwner(u), u.id]);
+    if (removed.length) await invalidatePreviews(run, cartOwner(u));
+    return viewCart(current, run);
+  });
 }
 
 // ---------- orders ----------
@@ -201,50 +217,64 @@ const cartHash = (cart: Cart, u: User) =>
   createHash("sha256").update(JSON.stringify([cart.items.map((i) => [i.dish_id, i.quantity, i.price, i.added_by]), u.address, u.lat, u.lng])).digest("hex");
 
 /** Re-checks every line: the profile may have changed since the items were added. */
-async function validCart(u: User, run: Query) {
+async function validCart(u: User, run: Query, avoidAllergens: string[] = []) {
   if (u.group) fail("HOST_ONLY", "Only the host of this group order can preview or place it");
   const cart = await viewCart(u, run);
   if (!cart.restaurant) return fail("EMPTY_CART", "Cart is empty");
   if (!cart.restaurant.is_open) fail("RESTAURANT_CLOSED", `${cart.restaurant.name} is closed right now`);
-  const people = await run("SELECT l.dish_id, p.diet, p.allergens FROM cart_lines l JOIN users p ON p.id=l.added_by WHERE l.owner_id=$1", [u.id]);
+  if (restaurants.get(cart.restaurant.id)!.city !== u.city)
+    fail("WRONG_CITY", "Choose a restaurant in the delivery address's city");
+  const people = await run("SELECT l.dish_id, l.added_by, p.diet, p.allergens FROM cart_lines l JOIN users p ON p.id=l.added_by WHERE l.owner_id=$1 FOR SHARE OF p", [u.id]);
   for (const p of people) {
-    const block = dishBlockReason(p as unknown as User, dishes.get(p.dish_id)!); // each dish against whoever added it
+    const block = dishBlockReason({ diet: p.diet, allergens: p.allergens }, dishes.get(p.dish_id)!,
+      p.added_by === u.id ? avoidAllergens : []);
     if (block) fail("GUARDRAIL", `${block}. Remove it before ordering.`);
   }
   return { ...cart, restaurant: cart.restaurant };
 }
 
-export async function previewOrder(u: User) {
-  const cart = await validCart(u, q);
-  const id = `cnf_${randomBytes(16).toString("base64url")}`;
-  const expires = Date.now() + CONFIRMATION_TTL_MS;
-  await q("INSERT INTO confirmations VALUES ($1,$2,$3,$4,$5)", [id, u.id, cartHash(cart, u), cart.total, expires]);
-  return { confirmation_id: id, expires_at: new Date(expires).toISOString(), ...cart, delivery_address: u.address,
-    requires_high_value_confirmation: cart.total > HIGH_VALUE_LIMIT,
-    instructions: "Show this preview to the user and call place_order only after they explicitly say yes." };
+export async function previewOrder(user: User, maxTotal?: number, avoidAllergens: string[] = []) {
+  return tx(async (run) => {
+    const u = await openCart(run, user);
+    const cart = await validCart(u, run, avoidAllergens);
+    if (maxTotal !== undefined && cart.total > maxTotal)
+      fail("OVER_BUDGET", `Cart total ₹${cart.total} exceeds the maximum of ₹${maxTotal}. Reduce the cart and preview it again.`);
+    const id = `cnf_${randomBytes(16).toString("base64url")}`;
+    const expires = Date.now() + CONFIRMATION_TTL_MS;
+    await run("INSERT INTO confirmations (id, user_id, cart_hash, total, expires_at) VALUES ($1,$2,$3,$4,$5)",
+      [id, u.id, cartHash(cart, u), cart.total, expires]);
+    return { confirmation_id: id, expires_at: new Date(expires).toISOString(), ...cart, delivery_address: u.address,
+      requires_high_value_confirmation: cart.total > HIGH_VALUE_LIMIT,
+      instructions: "Show this preview to the user and call place_order only after they explicitly say yes." };
+  });
 }
 
-export function placeOrder(u: User, confirmationId: string, confirmHighValue = false) {
-  return tx(async (run) => {
-    await openCart(run, u);
+export async function placeOrder(user: User, confirmationId: string, confirmHighValue = false, avoidAllergens: string[] = []) {
+  const outcome = await tx(async (run) => {
+    const u = await openCart(run, user);
     const [c] = await run("SELECT * FROM confirmations WHERE id=$1 AND user_id=$2", [confirmationId, u.id]);
     if (!c) fail("INVALID_CONFIRMATION", "Unknown confirmation_id; call preview_order first");
     if (c.used) fail("INVALID_CONFIRMATION", "confirmation_id already used; call preview_order again");
     if (Date.now() > Number(c.expires_at)) fail("EXPIRED_CONFIRMATION", "confirmation_id expired; call preview_order again");
-    const cart = await validCart(u, run);
+    const cart = await validCart(u, run, avoidAllergens);
     if (cartHash(cart, u) !== c.cart_hash) fail("CART_CHANGED", "Cart changed since the preview; call preview_order again");
-    if (cart.total > HIGH_VALUE_LIMIT && !confirmHighValue)
-      fail("HIGH_VALUE_CONFIRMATION_REQUIRED", `Total ₹${cart.total} is above ₹${HIGH_VALUE_LIMIT}; ask the user again, then pass confirm_high_value=true`);
+    if (cart.total > HIGH_VALUE_LIMIT && (!c.high_value_requested || !confirmHighValue)) {
+      if (!c.high_value_requested) await run("UPDATE confirmations SET high_value_requested=TRUE WHERE id=$1", [c.id]);
+      return { highValueTotal: cart.total };
+    }
     const id = `ORD-${randomBytes(5).toString("hex").toUpperCase()}`;
     const prep = Math.max(...cart.items.map((i) => dishes.get(i.dish_id)!.prep_minutes));
     await run("UPDATE confirmations SET used=TRUE WHERE id=$1", [c.id]);
     await run("INSERT INTO orders VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
       [id, u.id, cart.restaurant.id, JSON.stringify(cart.items), cart.total, cart.eta_minutes, prep, u.address, Date.now()]);
     await run("DELETE FROM cart_lines WHERE owner_id=$1", [u.id]);
+    await invalidatePreviews(run, u.id);
     await run("UPDATE users SET group_host=NULL WHERE group_host=$1", [u.id]); // a placed order ends the group
     await run("DELETE FROM groups WHERE host_id=$1", [u.id]);
-    return trackOrder(u, id, run);
+    return { order: await trackOrder(u, id, run) };
   });
+  return outcome.order ?? fail("HIGH_VALUE_CONFIRMATION_REQUIRED",
+    `Total ₹${outcome.highValueTotal} is above ₹${HIGH_VALUE_LIMIT}; ask the user again, then pass confirm_high_value=true`);
 }
 
 export const STATUSES = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"] as const;

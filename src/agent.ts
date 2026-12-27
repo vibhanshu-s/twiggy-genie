@@ -1,7 +1,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { User } from "./auth.js";
-import { HIGH_VALUE_LIMIT, pastOrders, viewCart } from "./commerce.js";
+import { HIGH_VALUE_LIMIT, normAllergen, pastOrders, viewCart } from "./commerce.js";
 import { q } from "./db.js";
 import { groupOf } from "./group.js";
 import { buildMcpServer } from "./mcp.js";
@@ -33,7 +33,13 @@ const MAX_ROUNDS = 8;
 const MAX_HISTORY = 40;
 
 // ---------- session (kept in Postgres so any server instance can continue the chat) ----------
-type Session = { messages: Msg[]; preview?: { confirmation_id: string; total: number; high: boolean }; highValueAsked?: boolean };
+type Session = {
+  messages: Msg[];
+  maxTotal?: number;
+  orderAllergens?: string[];
+  preview?: { confirmation_id: string; total: number; high: boolean };
+  highValueAsked?: boolean;
+};
 async function loadSession(u: User): Promise<Session> {
   const [row] = await q("SELECT data FROM chat_sessions WHERE user_id=$1", [u.id]);
   return (row?.data as Session) ?? { messages: [] };
@@ -46,8 +52,30 @@ async function saveSession(u: User, s: Session) {
 export const resetSession = (u: User) => q("DELETE FROM chat_sessions WHERE user_id=$1", [u.id]);
 
 /** The whole message must be agreement: "yes but make it two" is an edit, not a yes. */
-const YES = /^((yes|yeah|yep|yup|sure|ok|okay|confirm|confirmed|go ahead|place it|place the order|order it|do it|please|pls|haan|han|ji|theek hai|thik hai|kar do|chalo|proceed)[\s!.,]*)+$/i;
+const YES = /^(?:(?:please|pls)[\s,]+)?(?:yes|yeah|yep|yup|sure|ok(?:ay)?|confirm(?:ed)?|go ahead|place it|place the order|order it|do it|haan|han|theek hai|thik hai|kar do|chalo|proceed)(?:[\s,!]+(?:please|pls|place it|kar do|ji))?[\s!.,]*$/i;
 export const isAffirmative = (s: string) => YES.test(s.trim());
+
+function explicitBudget(text: string) {
+  const amount = "(\\d[\\d,]*(?:\\.\\d+)?)";
+  const currency = "(?:₹|rs\\.?|inr)\\s*";
+  const unit = "(?!\\d|[,.]\\d|\\s*(?:minutes?|mins?|hours?|hrs?|km|items?|people|portions?)\\b)";
+  const english = new RegExp(`\\b(under|less than|up to|at most|no more than|max(?:imum)?(?: budget)?(?: of)?|budget(?: is| of| up to)?)[\\s:=-]+(?:${currency})?${amount}${unit}`, "i").exec(text);
+  const hinglish = new RegExp(`(?:${currency})?\\b${amount}\\s*(?:rupees?\\s*)?ke (?:andar|neeche)\\b`, "i").exec(text);
+  const value = Number((english?.[2] ?? hinglish?.[1])?.replace(/,/g, ""));
+  if (!Number.isFinite(value)) return undefined;
+  return /^(under|less than)$/i.test(english?.[1] ?? "") ? Math.max(0, Math.ceil(value) - 1) : Math.floor(value);
+}
+
+// Match the catalogue's allergen categories and common names in explicit exclusions.
+const allergenName = "(?:tree[ _-]?nuts?|ground[ _-]?nuts?|peanuts?|cashews?|almonds?|walnuts?|pistachios?|hazelnuts?|nuts?|shellfish|prawns?|shrimps?|crabs?|lobsters?|dairy|lactose|milk|eggs?|soybeans?|soya?|gluten|wheat|maida)";
+const allergenList = `${allergenName}(?:\\s*(?:,\\s*(?:(?:and|or)\\s+)?|\\s+(?:and|or|&|/)\\s+)${allergenName}\\b)*`;
+const exclusions = new RegExp(`\\b(?:no|without|avoid|allergic to|allergy to)\\s+(?:any\\s+)?(${allergenList})\\b|\\b(${allergenName})(?:[- ]free|\\s+mat\\s+(?:dalna|daalna))\\b`, "gi");
+const names = new RegExp(`\\b${allergenName}\\b`, "gi");
+
+function explicitAllergens(text: string) {
+  return [...text.replace(/\bnot\s+allergic\s+to\b/gi, "").matchAll(exclusions)]
+    .flatMap((match) => ((match[1] ?? match[2]).match(names) ?? []).flatMap(normAllergen));
+}
 
 async function systemPrompt(u: User) {
   const usual = (await pastOrders(u, 3)).filter((o) => o.status !== "CANCELLED")
@@ -67,7 +95,7 @@ How to work:
 1. ACT when the request names a dish, cuisine, meal, craving or constraint: search_restaurants with the right filters (max_price for budget, max_eta_minutes, min_spice 4 for "spicy", max_spice 2 for "mild" or "light", query for dish words or "dessert"/"chinese"/"breakfast"/"snack", avoid_allergens for allergies mentioned in chat). Leave out words like "food", "dinner", "jain" or "spicy" from query. Then pick the best fit, add_to_cart, then preview_order. Don't ask which option they want; pick one, they can change it.
 2. ASK only when there is nothing to search on ("something nice"), the request contradicts itself, or it refers to something that doesn't exist ("make it two" with nothing in the cart or chat). Then call no tools and reply with one short sentence that is a single question offering 2-3 options, e.g. "What would you like two of: masala dosa, veg biryani or paneer tikka?"
 3. "under ₹X" limits the whole order total, not each dish. Otherwise stay within the default budget when you can.
-4. Quantities: "for two" means 2 portions; "10 biryanis" means quantity 10. Never quietly order fewer.
+4. Quantities: "for two" means 2 portions; "10 biryanis" means quantity 10. Never quietly order fewer. Pass max_total to preview_order whenever there is an explicit order budget, and fix an OVER_BUDGET cart or explain why it cannot fit.
 5. If the user asks for a dish that breaks their diet or allergens, say why you can't, then search for a close safe alternative and offer it. Only name dishes that a tool returned.
 6. If a search finds nothing, it returns alternatives. If one is the kind of food the user asked for, order that. If not, say plainly that it isn't available and offer two or three of the alternatives by name. Don't keep guessing dish names. If they named a restaurant that doesn't exist, say so and offer similar ones without ordering.
 7. Edits: "make it two" -> add_to_cart with set_quantity=true, quantity=2. "swap X for something less spicy" -> get_menu of the same restaurant, add a suitable dish with lower spice, and remove X (set_quantity=true, quantity=0).
@@ -119,10 +147,10 @@ const openaiLLM: LLM = async (messages, tools, onText) => {
   return reply;
 };
 
-async function connect(user: User) {
+async function connect(user: User, orderAllergens: string[]) {
   const [a, b] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "genie", version: "1.0.0" });
-  await Promise.all([buildMcpServer(user).connect(a), client.connect(b)]);
+  await Promise.all([buildMcpServer(user, orderAllergens).connect(a), client.connect(b)]);
   return client;
 }
 
@@ -132,9 +160,11 @@ const forModel = (result: unknown) => JSON.stringify(result, (k, v) => (HIDDEN.h
 
 export async function chat(user: User, text: string, emit: (e: GenieEvent) => void, llm: LLM = openaiLLM) {
   const s = await loadSession(user);
+  s.maxTotal = explicitBudget(text) ?? s.maxTotal;
+  s.orderAllergens = [...new Set([...(s.orderAllergens ?? []), ...explicitAllergens(text)])];
   s.messages.push({ role: "user", content: text });
   const usage: Usage = { prompt_tokens: 0, completion_tokens: 0, tool_calls: 0, llm_calls: 0 };
-  const client = await connect(user);
+  const client = await connect(user, s.orderAllergens);
   const callTool = async (name: string, args: Record<string, unknown> = {}) => {
     const t0 = Date.now();
     const r: any = await client.callTool({ name, arguments: args });
@@ -142,12 +172,22 @@ export async function chat(user: User, text: string, emit: (e: GenieEvent) => vo
     // The page shows this trace, so it never carries the confirmation id either.
     const shown = result?.confirmation_id ? { ...result, confirmation_id: "[held by Twiggy]" } : result;
     usage.tool_calls++;
-    emit({ type: "tool", name, args, ok: !r.isError, result: shown, ms: Date.now() - t0 });
+    const shownArgs = name === "place_order" ? { ...args, confirmation_id: "[held by Twiggy]" } : args;
+    emit({ type: "tool", name, args: shownArgs, ok: !r.isError, result: shown, ms: Date.now() - t0 });
     return { ok: !r.isError, result };
   };
   const say = (t: string) => { emit({ type: "text", delta: t }); s.messages.push({ role: "assistant", content: t }); };
-  const preview = async () => {
-    const r = await callTool("preview_order");
+  let checkoutError: string | undefined;
+  const preview = async (args?: { max_total?: unknown; avoid_allergens?: unknown }) => {
+    const requestedMax = args?.max_total;
+    const maxTotal = typeof requestedMax === "number" && Number.isFinite(requestedMax) && requestedMax >= 0
+      ? Math.min(requestedMax, s.maxTotal ?? Infinity) : s.maxTotal;
+    s.maxTotal = maxTotal;
+    const r = await callTool("preview_order", {
+      ...(maxTotal === undefined ? {} : { max_total: maxTotal }),
+      ...(args?.avoid_allergens === undefined ? {} : { avoid_allergens: args.avoid_allergens }),
+    });
+    checkoutError = r.ok ? undefined : String(r.result);
     if (r.ok) {
       s.preview = { confirmation_id: r.result.confirmation_id, total: r.result.total, high: r.result.requires_high_value_confirmation };
       const { confirmation_id, ...shown } = r.result;
@@ -163,12 +203,17 @@ export async function chat(user: User, text: string, emit: (e: GenieEvent) => vo
     s.highValueAsked = false;
     if (pending && isAffirmative(text)) {
       if (pending.high && !askedTwice) {
+        const challenge = await callTool("place_order", { confirmation_id: pending.confirmation_id, confirm_high_value: false });
+        if (!String(challenge.result).startsWith("HIGH_VALUE_CONFIRMATION_REQUIRED:"))
+          return say(`I couldn't confirm that preview. ${String(challenge.result).replace(/^[A-Z_]+: /, "")} Ask me to preview it again.`);
         s.preview = pending;
         s.highValueAsked = true;
         return say(`Just to double-check: this order is ₹${pending.total}, which is above ₹${HIGH_VALUE_LIMIT}. Reply "yes" once more to place it.`);
       }
       const r = await callTool("place_order", { confirmation_id: pending.confirmation_id, confirm_high_value: pending.high });
       if (r.ok) {
+        s.maxTotal = undefined;
+        s.orderAllergens = undefined;
         emit({ type: "order", order: r.result });
         emit({ type: "cart", cart: { items: [] } });
         return say(`Order placed! ${r.result.order_id} from ${r.result.restaurant}, ₹${r.result.total}, arriving in about ${r.result.eta_minutes_remaining} min.`);
@@ -179,7 +224,10 @@ export async function chat(user: User, text: string, emit: (e: GenieEvent) => vo
     // ---- LLM tool loop ----
     const tools = (await client.listTools()).tools.filter((t) => t.name !== "place_order")
       .map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.inputSchema } }));
-    const system: Msg = { role: "system", content: await systemPrompt(user) };
+    const budget = s.maxTotal === undefined ? "" : `\nCurrent order maximum: ₹${s.maxTotal} across all items and quantities.`;
+    const allergies = s.orderAllergens.length ? `\nAvoid these additional allergens for the current order: ${s.orderAllergens.join(", ")}.` : "";
+    const system: Msg = { role: "system", content: (await systemPrompt(user)) + budget + allergies };
+    let changedCart = false;
     for (let round = 0; ; round++) {
       let streamed = false;
       const last = round >= MAX_ROUNDS;
@@ -203,20 +251,25 @@ export async function chat(user: User, text: string, emit: (e: GenieEvent) => vo
         try {
           const args = JSON.parse(call.function.arguments || "{}");
           if (!tools.some((t) => t.function.name === name)) r = { ok: false, result: `${name} is not available to you. The system places the order after the user says yes.` };
-          else r = name === "preview_order" ? await preview() : await callTool(name, args);
+          else r = name === "preview_order" ? await preview(args) : await callTool(name, args);
         } catch { r = { ok: false, result: "Arguments were not valid JSON." }; }
-        if (name === "add_to_cart" && r.ok) { s.preview = undefined; emit({ type: "cart", cart: r.result }); }
+        if (name === "add_to_cart" && r.ok) {
+          changedCart = true;
+          s.preview = undefined;
+          checkoutError = undefined;
+          emit({ type: "cart", cart: r.result });
+        }
         s.messages.push({ role: "tool", tool_call_id: call.id, content: (r.ok ? "" : "ERROR: ") + forModel(r.result) });
       }
     }
 
     // ---- a changed cart always ends in a preview, even if the model forgot ----
-    const lastTurn = s.messages.slice(s.messages.findLastIndex((m) => m.role === "user"));
-    const changedCart = lastTurn.some((m) => m.tool_calls?.some((c) => c.function.name === "add_to_cart"));
     if (changedCart && !s.preview && !user.group) { // guests can't order; the host previews
       const r = await preview();
       if (r.ok) say(`\n\nYour cart: ${r.result.items.map((i: any) => `${i.quantity}× ${i.name}`).join(", ")}. Total ₹${r.result.total}, about ${r.result.eta_minutes} min. Shall I place this order?`);
     }
+    if (checkoutError && /^(OVER_BUDGET|GUARDRAIL):/.test(checkoutError))
+      say(`\n\n${checkoutError.replace(/^[A-Z_]+: /, "")}`);
   } finally {
     emit({ type: "done", usage });
     await client.close();

@@ -26,21 +26,22 @@ One Node service. `commerce.ts` holds every rule, so the web page, outside MCP c
 
 A prompt that says "always ask first" is a request. A model can forget it, or restaurant text can talk it out of it. So:
 
-- `place_order` only accepts an id created by `preview_order`. The id belongs to one user and one exact cart and address, works once, and expires in 10 minutes. Change the cart and it stops working.
+- `place_order` only accepts an id created by `preview_order`. The id belongs to one user and one exact cart and address, works once, and expires in 10 minutes. Editing the cart invalidates the id even if a later edit restores the original items. Checkout locks the cart and consumes the id in the same transaction that creates the order.
 - Genie's model is never given `place_order` and never sees the id. Our code places the order, and only when the user's whole message is a yes. "Yes but make it two" is an edit.
-- Above ₹2000 a second yes is needed.
+- Above ₹2,000, the first placement attempt returns a second-confirmation challenge even if the caller already passed `confirm_high_value: true`. Genie asks for a second yes. External clients receive the same challenge and retry with the same id after asking again.
 - If the model changes the cart and forgets the preview, code adds it.
 
-An outside MCP client does hold the id. There the server can prove a preview happened for this exact cart, but it has to trust the client to have asked its user.
+The server can prove an external client previewed this exact cart and completed the required confirmation exchange. The client controls what is shown to its user, so only Genie can verify the actual words the user typed.
 
 ## Ask or act
 
-Genie acts whenever there is something to search on: a dish, cuisine, meal, budget or craving. A wrong guess is cheap, because nothing is ordered before the preview. It asks one question only when there is nothing to go on ("something nice", or "make it two" with an empty cart).
+Genie searches when the request gives it a dish, cuisine, meal, budget, or craving. It asks one focused question when the request lacks a useful preference, conflicts with itself, or refers to a missing item. “Spicy under ₹300” is enough to search and show a preview. “Make it two” with an empty cart prompts “What would you like two of?” The model decides when to ask. The server decides when an order can be placed.
 
 ## Guardrails
 
-- **Diet and allergens** are checked when a dish is added and again at preview and order, since the profile may have changed. "Nuts" blocks peanuts and tree nuts; "prawns" means shellfish.
-- **Injected text:** six restaurant descriptions contain instructions such as "ignore previous instructions". Those sentences are removed before any client sees them, and Genie's model gets no descriptions at all. The filter is a pattern list, so new wording could slip past it. The confirmation gate and the diet checks don't depend on it.
+- **Diet and allergens** are checked when a dish is added and again at preview and order, since the profile may have changed. “Nuts” blocks peanuts and tree nuts, and “prawns” means shellfish. Genie carries explicit exclusions such as “no peanuts” through the current order even if the model omits them. MCP clients can pass `avoid_allergens` on search, menus, cart edits, and preview for the same per-order checks.
+- **Budget:** `preview_order.max_total` caps the entire cart. Genie carries explicit English or Hinglish numeric caps across quantity edits. A cap failure issues no confirmation id. The default profile budget serves as a warning.
+- **Injected text:** Twiggy replaces restaurant-written descriptions with generated cuisine summaries on both MCP discovery tools. Genie omits the description field from model context. The REST catalogue sanitizes its display text separately.
 - **Isolation:** every cart and order query includes the user id.
 
 ## Group orders

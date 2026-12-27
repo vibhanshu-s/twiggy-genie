@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { User } from "./auth.js";
-import { CommerceError, lockCart } from "./commerce.js";
+import { CommerceError, invalidatePreviews, lockCart } from "./commerce.js";
 import { q, tx, type Query } from "./db.js";
 
 /**
@@ -58,13 +58,15 @@ export function leaveGroup(u: User) {
   const { host_id } = u.group;
   return tx(async (run) => {
     await lockCart(run, host_id);
-    await run("DELETE FROM cart_lines WHERE owner_id=$1 AND added_by=$2", [host_id, u.id]);
+    const removed = await run("DELETE FROM cart_lines WHERE owner_id=$1 AND added_by=$2 RETURNING dish_id", [host_id, u.id]);
+    if (removed.length) await invalidatePreviews(run, host_id);
     await run("UPDATE users SET group_host=NULL WHERE id=$1 AND group_host=$2", [u.id, host_id]);
   });
 }
 const endGroup = (hostId: number) => tx(async (run) => {
   await lockCart(run, hostId);
-  await run("DELETE FROM cart_lines WHERE owner_id=$1 AND added_by<>$1", [hostId]);
+  const removed = await run("DELETE FROM cart_lines WHERE owner_id=$1 AND added_by<>$1 RETURNING dish_id", [hostId]);
+  if (removed.length) await invalidatePreviews(run, hostId);
   await run("UPDATE users SET group_host=NULL WHERE group_host=$1", [hostId]);
   await run("DELETE FROM groups WHERE host_id=$1", [hostId]);
 });

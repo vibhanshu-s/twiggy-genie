@@ -23,6 +23,8 @@ CREATE TABLE IF NOT EXISTS cart_lines (
 CREATE TABLE IF NOT EXISTS confirmations (
   id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), cart_hash TEXT NOT NULL, total INTEGER NOT NULL,
   expires_at BIGINT NOT NULL, used BOOLEAN NOT NULL DEFAULT FALSE);
+ALTER TABLE confirmations ADD COLUMN IF NOT EXISTS high_value_requested BOOLEAN NOT NULL DEFAULT FALSE;
+CREATE INDEX IF NOT EXISTS confirmations_by_user ON confirmations (user_id) WHERE NOT used;
 CREATE TABLE IF NOT EXISTS orders (
   id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), restaurant_id TEXT NOT NULL, items JSONB NOT NULL,
   total INTEGER NOT NULL, eta_minutes INTEGER NOT NULL, prep_minutes INTEGER NOT NULL, address TEXT NOT NULL,

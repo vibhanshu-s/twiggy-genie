@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { chat, isAffirmative, type GenieEvent, type LLM } from "../src/agent.js";
 import type { User } from "../src/auth.js";
+import { viewCart } from "../src/commerce.js";
 import { findDish, mkUser } from "./helpers.js";
 
 /** Scripted stand-in for the model: each call returns the next reply. `seen` records what the model was sent. */
@@ -20,7 +21,7 @@ const run = async (u: User, text: string, llm = scripted()) => {
 
 test("only a plain yes counts as confirmation", () => {
   for (const y of ["yes", "Yes please!", "haan", "ok", "go ahead", "confirm", "haan kar do", "yes, place it"]) expect(isAffirmative(y), y).toBe(true);
-  for (const n of ["no", "yes but make it two", "not yet", "change it", "ok what about dessert", "", "yesterday"]) expect(isAffirmative(n), n).toBe(false);
+  for (const n of ["no", "yes but make it two", "not yet", "change it", "ok what about dessert", "", "yesterday", "please", "yesyes"]) expect(isAffirmative(n), n).toBe(false);
 });
 
 test("no order without a yes, even if the model tries; the model never sees a confirmation id", async () => {
@@ -53,4 +54,36 @@ test("orders above ₹2000 need two separate yeses", async () => {
   expect(first.order).toBeUndefined();
   expect(first.text).toMatch(/2000/);
   expect((await run(u, "yes")).order.total).toBeGreaterThan(2000);
+});
+
+test("an explicit order cap survives edits even if the model omits the cap", async () => {
+  const u = await mkUser({ city: "Bengaluru" });
+  const d = findDish((x, r) => r.city === u.city && x.price >= 150 && x.price < 300);
+  const added = await run(u, "something under ₹300.", scripted([["add_to_cart", { dish_id: d.id }]], "Added."));
+  expect(added.previewed).toBe(true);
+  const edited = await run(u, "make it two", scripted([["add_to_cart", { dish_id: d.id }], ["preview_order", {}]], "Updated."));
+  expect(edited.previewed).toBe(false);
+  expect(edited.text).toContain("exceeds the maximum of ₹299");
+  expect((await run(u, "yes")).order).toBeUndefined();
+});
+
+test("allergens declared in chat block cart edits across turns even if the model omits them", async () => {
+  const u = await mkUser({ city: "Bengaluru" });
+  const peanut = findDish((d, r) => r.city === u.city && d.allergens.includes("peanut"));
+  const dairy = findDish((d, r) => r.city === u.city && d.allergens.includes("dairy"));
+  await run(u, "I'm allergic to ground nuts and dairy", scripted([["add_to_cart", { dish_id: peanut.id }]], "I'll look for a different dish."));
+  expect((await viewCart(u)).items).toEqual([]);
+  await run(u, "what about this one?", scripted([["add_to_cart", { dish_id: dairy.id }]], "I'll look for a different dish."));
+  expect((await viewCart(u)).items).toEqual([]);
+  expect(u.allergens).toEqual([]);
+});
+
+test("a new chat allergy blocks a fresh preview of an existing unsafe cart", async () => {
+  const u = await mkUser({ city: "Bengaluru" });
+  const peanut = findDish((d, r) => r.city === u.city && d.allergens.includes("peanut"));
+  expect((await run(u, "add this", scripted([["add_to_cart", { dish_id: peanut.id }]], "Added."))).previewed).toBe(true);
+  const updated = await run(u, "yes, but no peanuts", scripted([["preview_order", {}]], "Let me check."));
+  expect(updated.previewed).toBe(false);
+  expect(updated.text).toContain("contains peanut");
+  expect((await run(u, "yes")).order).toBeUndefined();
 });

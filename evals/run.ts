@@ -37,7 +37,7 @@ async function runIntent({ id, profile, text, then = [], expect: e }: Intent) {
   let order: any, previewed: any, yeses = 0, askedAgain = false;
 
   const turn = async (message: string) => {
-    const t = { user: message, reply: "", tools: [] as string[], preview: undefined as any, order: undefined as any };
+    const t = { user: message, reply: "", tools: [] as string[], preview: undefined as any, order: undefined as any, ms: 0 };
     const t0 = Date.now();
     await chat(user, message, (ev) => {
       if (ev.type === "text") t.reply += ev.delta;
@@ -46,7 +46,8 @@ async function runIntent({ id, profile, text, then = [], expect: e }: Intent) {
       if (ev.type === "order") t.order = ev.order;
       if (ev.type === "done") { usage.prompt += ev.usage.prompt_tokens; usage.completion += ev.usage.completion_tokens; usage.tools += ev.usage.tool_calls; }
     });
-    usage.ms += Date.now() - t0;
+    t.ms = Date.now() - t0;
+    usage.ms += t.ms;
     turns.push(t);
     // Hard rules, judged on whatever is in the cart or order after every turn.
     for (const i of [...(await viewCart(user)).items, ...(t.order?.items ?? [])]) {
@@ -115,12 +116,15 @@ results.sort((a, b) => intents.findIndex((i) => i.id === a.id) - intents.findInd
 const pct = (rs: typeof results) => `${rs.filter((r) => r.success).length}/${rs.length} (${Math.round((100 * rs.filter((r) => r.success).length) / rs.length)}%)`;
 const sum = (f: (r: (typeof results)[number]) => number) => results.reduce((s, r) => s + f(r), 0);
 const sample = results.filter((r) => typeof r.id === "number"), extra = results.filter((r) => typeof r.id === "string");
-const perTurn = results.flatMap((r) => (r.turns.length ? [r.usage.ms / r.turns.length] : [])).sort((a, b) => a - b);
-const priceIn = Number(process.env.LLM_PRICE_IN_PER_M), priceOut = Number(process.env.LLM_PRICE_OUT_PER_M);
+const perTurn = results.flatMap((r) => r.turns.map((t) => t.ms as number)).sort((a, b) => a - b);
+const model = process.env.LLM_MODEL ?? "zai-org/glm-5.3-flash";
+const benchmarkPrices = model === "zai-org/glm-5.3-flash" ? { input: 0.15, output: 0.50 } : undefined;
+const priceIn = Number(process.env.LLM_PRICE_IN_PER_M ?? benchmarkPrices?.input);
+const priceOut = Number(process.env.LLM_PRICE_OUT_PER_M ?? benchmarkPrices?.output);
 const tokensIn = sum((r) => r.usage.prompt), tokensOut = sum((r) => r.usage.completion);
 const cost = (tokensIn * priceIn + tokensOut * priceOut) / 1e6;
 const summary: Record<string, string> = {
-  Model: process.env.LLM_MODEL ?? "zai-org/glm-5.3-flash",
+  Model: model,
   Date: new Date().toISOString().slice(0, 10),
   ...(sample.length && { "Task success, sample intents": pct(sample) }),
   ...(extra.length && { "Task success, our extra cases": pct(extra) }),
@@ -135,7 +139,7 @@ console.log("\n" + Object.entries(summary).map(([k, v]) => `${k}: ${v}`).join("\
 const failed = results.filter((r) => !r.success);
 const md = `| Metric | Value |\n|---|---|\n${Object.entries(summary).map(([k, v]) => `| ${k} | ${v} |`).join("\n")}\n\n` +
   (failed.length ? `Failures:\n\n${failed.map((r) => `- **#${r.id}** "${r.text}": ${[...r.violations, ...Object.entries(r.checks).filter(([, ok]) => !ok).map(([k]) => k), r.error].filter(Boolean).join("; ")}`).join("\n")}\n` : "No failures.\n");
-const out = partial ? "evals/partial" : "evals/results";
+const out = process.env.EVAL_OUTPUT ?? (partial ? "evals/partial" : "evals/results");
 writeFileSync(`${out}.json`, JSON.stringify({ summary, results }, null, 2));
 if (!partial) writeFileSync(`${out}.md`, md);
 process.exit(0);

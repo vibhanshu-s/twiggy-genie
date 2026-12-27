@@ -11,6 +11,7 @@ test("search respects every filter, diet, allergens and closed restaurants", asy
   expect(res.count).toBeGreaterThan(0);
   for (const r of res.restaurants) {
     expect(r).toMatchObject({ is_open: true, city: "Bengaluru" });
+    expect(r.rating).toBeGreaterThanOrEqual(4);
     for (const d of r.matching_dishes) {
       expect(d.veg_type).toBe("veg");
       expect(d.allergens).not.toContain("peanut");
@@ -48,10 +49,12 @@ test.each([["prawns", "shellfish"], ["Nuts", "peanut"], ["nuts", "tree_nut"], ["
 test("an allergy added after filling the cart still blocks the order", async () => {
   const { updateProfile } = await import("../src/auth.js");
   const u = await mkUser({ diet: "nonveg" });
-  await c.addToCart(u, findDish((d) => d.allergens.includes("dairy")).id);
+  const dairy = findDish((d, r) => r.city === u.city && d.allergens.includes("dairy"));
+  await c.addToCart(u, dairy.id);
   const p = await c.previewOrder(u);
-  const allergic = await updateProfile(u.id, { allergens: ["dairy"] });
-  await expect(c.placeOrder(allergic, p.confirmation_id)).rejects.toThrow(/dairy/);
+  await updateProfile(u.id, { allergens: ["dairy"] });
+  await expect(c.placeOrder(u, p.confirmation_id)).rejects.toThrow(/dairy/);
+  await expect(c.addToCart(u, dairy.id)).rejects.toThrow(/dairy/);
 });
 
 test("closed restaurants cannot take orders", async () => {
@@ -66,6 +69,9 @@ test("confirmation id: required, tied to user and cart, single use, expires", as
   const stale = await c.previewOrder(u);
   await c.addToCart(u, d.id);
   await expect(c.placeOrder(u, stale.confirmation_id)).rejects.toThrow(/changed/);
+  await c.addToCart(u, d.id, 1, { set: true });
+  await expect(c.placeOrder(u, stale.confirmation_id)).rejects.toThrow(/changed/);
+  await c.addToCart(u, d.id);
   const good = await c.previewOrder(u);
   expect(good.items[0].quantity).toBe(2);
   await expect(c.placeOrder(other, good.confirmation_id)).rejects.toThrow(/Unknown/);
@@ -87,8 +93,21 @@ test("orders above ₹2000 need a second confirmation", async () => {
   await c.addToCart(u, d.id, Math.ceil(2001 / d.price));
   const p = await c.previewOrder(u);
   expect(p.requires_high_value_confirmation).toBe(true);
+  await expect(c.placeOrder(u, p.confirmation_id, true)).rejects.toThrow(/2000/);
   await expect(c.placeOrder(u, p.confirmation_id)).rejects.toThrow(/2000/);
   expect((await c.placeOrder(u, p.confirmation_id, true)).status).toBe("PLACED");
+});
+
+test("checkout rejects an address that changed after the preview", async () => {
+  const { updateProfile } = await import("../src/auth.js");
+  const u = await mkUser({ city: "Bengaluru", address: "12 First Lane" });
+  await c.addToCart(u, findDish((_, r) => r.city === u.city).id);
+  const p = await c.previewOrder(u);
+  await updateProfile(u.id, { address: "34 Second Lane" });
+  await expect(c.placeOrder(u, p.confirmation_id)).rejects.toThrow(/changed/);
+  expect((await c.previewOrder(u)).delivery_address).toBe("34 Second Lane");
+  await updateProfile(u.id, { city: "Pune" });
+  await expect(c.previewOrder(u)).rejects.toThrow(/delivery address's city/);
 });
 
 test("lifecycle, cancellation window and per-user isolation", async () => {

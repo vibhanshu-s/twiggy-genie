@@ -2,7 +2,7 @@
 
 **Twiggy** is a food-delivery backend (120 restaurants, 6 Indian cities) with an MCP server. **Genie** is a chat agent that orders from it using the same MCP tools. It respects your diet and allergies, and never orders without your yes.
 
-**Live:** https://twiggy-genie-singhvibhxnshu-6924.vercel.app (MCP at `/mcp`)
+**Live:** [Genie on Vercel](https://twiggy-genie-zeta-three.vercel.app) · [MCP endpoint](https://twiggy-genie-zeta-three.vercel.app/mcp)
 
 [Watch the demo](docs/demo.mp4) (recorded from the real app; waiting time and delivery are sped up). How it works: [ARCHITECTURE.md](ARCHITECTURE.md).
 
@@ -29,6 +29,7 @@ curl -X POST http://localhost:3000/api/eval/token -H "content-type: application/
 ```
 
 Every call creates a fresh user. The token is the bearer token for both REST and MCP.
+For the hosted app, replace `http://localhost:3000` with `https://twiggy-genie-zeta-three.vercel.app` in the token and client commands.
 
 ## Connect an MCP client
 
@@ -50,9 +51,11 @@ Cursor, in `mcp.json`: `{"mcpServers":{"twiggy":{"url":"http://localhost:3000/mc
 | `search_restaurants` | Filter by dish, cuisine, price, rating, ETA, spice, veg |
 | `get_menu` | Full menu, with the reason a dish is blocked for this user |
 | `add_to_cart`, `view_cart` | Change or read the cart |
-| `preview_order` | Checks the cart and returns a `confirmation_id` |
-| `place_order` | Needs that `confirmation_id`; above ₹2000 also `confirm_high_value` |
+| `preview_order` | Checks the cart, enforces the optional `max_total` across all quantities, and returns a `confirmation_id` |
+| `place_order` | Uses the preview id after the user's yes. Above ₹2,000, the first attempt returns `HIGH_VALUE_CONFIRMATION_REQUIRED`. Ask again before retrying with `confirm_high_value: true`. |
 | `track_order`, `cancel_order` | Status and cancellation (until it is out for delivery) |
+
+For a user with a hard budget, use `max_price` when searching and pass the full order limit as `max_total` at preview. The profile's default budget provides a warning because a user may choose to spend more for a particular order. For allergies mentioned during an order, pass `avoid_allergens` on search, menu, cart edits, and preview. This adds to the saved allergies. Restaurant-written descriptions are withheld from MCP results.
 
 ## Group orders and weather
 
@@ -70,20 +73,15 @@ Cursor, in `mcp.json`: `{"mcpServers":{"twiggy":{"url":"http://localhost:3000/mc
 | Task success, sample intents | 40/40 (100%) |
 | Task success, our extra cases | 6/6 (100%) |
 | Constraint violations | 0 |
-| Average tool calls per task | 3.0 |
-| Latency per task (average) | 10.6 s |
-| Latency per reply (median / p95) | 5.8 s / 9.2 s |
-| Tokens per task (in / out) | 9300 / 538 |
-| Cost per task (estimate) | $0.0017 at $0.15 in, $0.5 out per million tokens |
+| Average tool calls per task | 3.1 |
+| Latency per task (average) | 14.7 s |
+| Latency per reply (median / p95) | 7.5 s / 27.0 s |
+| Tokens per task (in / out) | 10840 / 602 |
+| Cost per task (estimate) | $0.0019 at $0.15 in, $0.50 out per million tokens |
 
-No failures.
-
-Read these honestly:
-
-- The first full run scored **29/40**. We fixed Genie using those failures, so 40/40 is on intents we tuned against, not unseen ones. Three full runs since then gave 40/40. The model is not deterministic, so expect an occasional miss.
-- We also corrected the grader. Some requests can't be met: no open restaurant in Pune sells chicken biryani, and Mumbai and Hyderabad have no nut-free vegetarian dessert under ₹150. There, a pass means saying so and naming a real alternative.
-- Checks are code, not another LLM: they look at the cart, the order and the order of events. "Constraint violations" covers diet, allergens, price limit, address, and ordering without a yes.
-- Cost uses the public GLM 5.3 Flash list price ($0.15 in, $0.50 out per million tokens), not a bill from our provider.
+- The first full run scored **29/40**. Genie was tuned against the sample intents, and the 40/40 result measures those same intents. The judge's 15 tasks are a separate evaluation.
+- The grader checks cart and order contents, event sequence, and response patterns. Several requests have no matching open restaurant or dish. For those cases a pass requires an explanation and a real alternative. The MCP tests independently check injection handling and confirmation enforcement.
+- Reply percentiles use individual turn timings. The default model uses assumed prices of $0.15 and $0.50 per million tokens. Set `LLM_PRICE_IN_PER_M` and `LLM_PRICE_OUT_PER_M` to override them or price another model.
 
 ## Deploy to Vercel
 
